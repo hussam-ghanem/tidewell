@@ -26,11 +26,15 @@ const resSrcDir = path.join(rootDir, 'android-widget', 'res');
 const resDestDir = path.join(androidMain, 'res');
 fs.cpSync(resSrcDir, resDestDir, {recursive: true, force: true});
 
-// Register TidewellWidgetPlugin in MainActivity.java
+// Register TidewellWidgetPlugin & apply Android system bar safe-area insets in MainActivity.java
 const mainActivityPath = path.join(javaDestDir, 'MainActivity.java');
 const mainActivityContent = `package com.tidewell.app;
 
 import android.os.Bundle;
+import android.view.View;
+import androidx.core.graphics.Insets;
+import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowInsetsCompat;
 import com.getcapacitor.BridgeActivity;
 
 public class MainActivity extends BridgeActivity {
@@ -38,6 +42,19 @@ public class MainActivity extends BridgeActivity {
     public void onCreate(Bundle savedInstanceState) {
         registerPlugin(TidewellWidgetPlugin.class);
         super.onCreate(savedInstanceState);
+
+        View content = findViewById(android.R.id.content);
+        if (content != null) {
+            ViewCompat.setOnApplyWindowInsetsListener(content, (v, windowInsets) -> {
+                Insets insets = windowInsets.getInsets(
+                    WindowInsetsCompat.Type.systemBars()
+                        | WindowInsetsCompat.Type.displayCutout()
+                        | WindowInsetsCompat.Type.ime()
+                );
+                v.setPadding(insets.left, insets.top, insets.right, insets.bottom);
+                return WindowInsetsCompat.CONSUMED;
+            });
+        }
     }
 }
 `;

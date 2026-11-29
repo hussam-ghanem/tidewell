@@ -61,7 +61,7 @@ const AppShell: React.FC = () => {
   return (
     <div className="min-h-screen flex flex-col bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100">
       {/* Top Bar (3-Zone Contract on Desktop, Compact App Bar on Mobile) */}
-      <header className="sticky top-0 z-30 bg-white/85 dark:bg-slate-900/85 backdrop-blur-lg border-b border-slate-200/80 dark:border-slate-800">
+      <header className="sticky top-0 z-30 pt-[env(safe-area-inset-top)] bg-white/85 dark:bg-slate-900/85 backdrop-blur-lg border-b border-slate-200/80 dark:border-slate-800">
         <div className="max-w-6xl mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-8">
           <button
             onClick={() => setActiveTab('today')}
@@ -102,7 +102,7 @@ const AppShell: React.FC = () => {
       </header>
 
       {/* Main Workspace */}
-      <main className="flex-1 w-full max-w-6xl mx-auto px-4 sm:px-6 pt-4 pb-24 md:pb-12">
+      <main className="flex-1 w-full max-w-6xl mx-auto px-4 sm:px-6 pt-4 pb-[calc(5.5rem+env(safe-area-inset-bottom))] md:pb-12">
         <div className="mb-4 flex items-center justify-end gap-2">
           <PWAInstallButton compact />
           <button
@@ -141,7 +141,7 @@ const AppShell: React.FC = () => {
       {/* Mobile Fixed Bottom Navigation Bar */}
       <nav
         aria-label="Mobile Navigation"
-        className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 dark:bg-slate-900/95 backdrop-blur-lg border-t border-slate-200 dark:border-slate-800"
+        className="md:hidden fixed bottom-0 left-0 right-0 z-40 pb-[env(safe-area-inset-bottom)] bg-white/95 dark:bg-slate-900/95 backdrop-blur-lg border-t border-slate-200 dark:border-slate-800"
       >
         <div className="grid grid-cols-5 h-16 items-center">
           {navItems.map((item) => {
@@ -178,7 +178,7 @@ const AppShell: React.FC = () => {
             animate={{opacity: 1, y: 0, scale: 1}}
             exit={{opacity: 0, y: 14, scale: 0.96}}
             transition={{duration: 0.2, ease: [0.16, 1, 0.3, 1]}}
-            className="fixed bottom-20 md:bottom-6 right-4 left-4 sm:left-auto sm:min-w-[300px] z-50 rounded-2xl bg-slate-900 dark:bg-slate-800 text-white px-4 py-3 shadow-2xl flex items-center justify-between gap-3"
+            className="fixed bottom-[calc(4.75rem+env(safe-area-inset-bottom))] md:bottom-6 right-4 left-4 sm:left-auto sm:min-w-[300px] z-50 rounded-2xl bg-slate-900 dark:bg-slate-800 text-white px-4 py-3 shadow-2xl flex items-center justify-between gap-3"
           >
             <span className="text-xs font-medium">{toast.message}</span>
             <div className="flex items-center gap-2 shrink-0">
