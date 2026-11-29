@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
+  <rect width="512" height="512" rx="112" fill="#0284C7"/>
+  <rect width="512" height="512" rx="112" fill="url(#tideGradient)"/>
+  <path d="M256 108C256 108 152 224 152 302C152 359.438 198.562 406 256 406C313.438 406 360 359.438 360 302C360 224 256 108 256 108Z" fill="#FFFFFF"/>
+  <path d="M174 318C198 298 224 302 256 320C288 338 318 334 340 314C334 358 298 388 256 388C214 388 180 358 174 318Z" fill="#0284C7" fill-opacity="0.28"/>
+  <defs>
+    <linearGradient id="tideGradient" x1="64" y1="48" x2="448" y2="464" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#0EA5E9"/>
+      <stop offset="1" stop-color="#0369A1"/>
+    </linearGradient>
+  </defs>
+</svg>

@@ -1,0 +1,864 @@
+import {
+  BedtimeCutoffStatus,
+  DrinkType,
+  HeatTier,
+  HydrationLog,
+  HydrationPaceResult,
+  LearnedSleepSchedule,
+  SleepCycleOption,
+  SleepEvaluation,
+  SleepSession,
+  UserProfile,
+  VolumeUnit,
+  WeatherCache,
+  WorkoutSession,
+} from '../types/wellness';
+
+const ML_PER_OZ = 29.5735;
+
+export function toDateKey(date: Date = new Date()): string {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, '0');
+  const d = String(date.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+export function addDays(date: Date, delta: number): Date {
+  const copy = new Date(date);
+  copy.setDate(copy.getDate() + delta);
+  return copy;
+}
+
+export function mlToDisplay(ml: number, unit: VolumeUnit, includeUnit = true): string {
+  if (unit === 'oz') {
+    const oz = Math.round((ml / ML_PER_OZ) * 10) / 10;
+    const formatted = Number.isInteger(oz) ? String(oz) : oz.toFixed(1);
+    return includeUnit ? `${formatted} oz` : formatted;
+  }
+  const rounded = Math.round(ml);
+  return includeUnit ? `${rounded.toLocaleString()} ml` : String(rounded);
+}
+
+export function displayToMl(value: number, unit: VolumeUnit): number {
+  if (unit === 'oz') {
+    return Math.round(value * ML_PER_OZ);
+  }
+  return Math.round(value);
+}
+
+export function formatDuration(minutes: number): string {
+  const abs = Math.max(0, Math.round(minutes));
+  const h = Math.floor(abs / 60);
+  const m = abs % 60;
+  if (h === 0) return `${m}m`;
+  return `${h}h ${String(m).padStart(2, '0')}m`;
+}
+
+export function formatTimeShort(isoOrHHmm: string): string {
+  if (/^\d{2}:\d{2}$/.test(isoOrHHmm)) {
+    const [hh, mm] = isoOrHHmm.split(':').map(Number);
+    const d = new Date();
+    d.setHours(hh, mm, 0, 0);
+    return d.toLocaleTimeString([], {hour: 'numeric', minute: '2-digit'});
+  }
+  const d = new Date(isoOrHHmm);
+  if (Number.isNaN(d.getTime())) return isoOrHHmm;
+  return d.toLocaleTimeString([], {hour: 'numeric', minute: '2-digit'});
+}
+
+export function formatTimeAgo(iso: string, now: Date = new Date()): string {
+  const diffSec = Math.max(0, Math.floor((now.getTime() - new Date(iso).getTime()) / 1000));
+  if (diffSec < 45) return 'Just now';
+  const min = Math.floor(diffSec / 60);
+  if (min < 60) return `${min}m ago`;
+  const hrs = Math.floor(min / 60);
+  const remMin = min % 60;
+  if (hrs < 24) return remMin > 0 ? `${hrs}h ${remMin}m ago` : `${hrs}h ago`;
+  const days = Math.floor(hrs / 24);
+  return `${days}d ago`;
+}
+
+export function parseHHmmToday(hhmm: string, baseDate: Date = new Date()): Date {
+  const safe = /^\d{1,2}:\d{2}$/.test(hhmm) ? hhmm : '07:00';
+  const [h, m] = safe.split(':').map((v) => parseInt(v, 10) || 0);
+  const d = new Date(baseDate);
+  d.setHours(Math.min(23, Math.max(0, h)), Math.min(59, Math.max(0, m)), 0, 0);
+  return d;
+}
+
+function minutesToHHmm(totalMinutes: number): string {
+  const wrapped = ((Math.round(totalMinutes) % 1440) + 1440) % 1440;
+  const h = Math.floor(wrapped / 60);
+  const m = wrapped % 60;
+  return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+}
+
+export function fallbackTierBoostMl(tier: HeatTier): number {
+  if (tier === 'hot') return 450;
+  if (tier === 'warm') return 250;
+  if (tier === 'moderate') return 100;
+  return 0;
+}
+
+export function computeBaseWaterGoalMl(
+  profile: UserProfile,
+  weatherCache: WeatherCache | null
+): {
+  baseWeightMl: number;
+  sexAdjustmentMl: number;
+  activityAdjustmentMl: number;
+  heatAdjustmentMl: number;
+  recommendedBaseMl: number;
+} {
+  const weightKg =
+    profile.weightUnit === 'lbs' ? profile.weight * 0.453592 : profile.weight;
+
+  const perKg = profile.sex === 'male' ? 35 : 31;
+  const baseWeightMl = Math.round((weightKg * perKg) / 50) * 50;
+
+  let sexAdjustmentMl = 0;
+  if (profile.sex === 'female') {
+    if (profile.femaleModifier === 'pregnant') sexAdjustmentMl = 300;
+    if (profile.femaleModifier === 'nursing') sexAdjustmentMl = 700;
+  }
+
+  let activityAdjustmentMl = 0;
+  if (profile.baselineActivity === 'moderate') activityAdjustmentMl = 250;
+  if (profile.baselineActivity === 'active') activityAdjustmentMl = 500;
+
+  const heatAdjustmentMl =
+    profile.autoWeatherEnabled && weatherCache
+      ? weatherCache.dynamicHeatBoostMl
+      : fallbackTierBoostMl(profile.fallbackClimate);
+
+  const rawTotal = baseWeightMl + sexAdjustmentMl + activityAdjustmentMl + heatAdjustmentMl;
+  const recommendedBaseMl = Math.max(1500, Math.min(5500, Math.round(rawTotal / 50) * 50));
+
+  return {
+    baseWeightMl,
+    sexAdjustmentMl,
+    activityAdjustmentMl,
+    heatAdjustmentMl,
+    recommendedBaseMl,
+  };
+}
+
+export function computeSimpleWorkoutBoostMl(durationMin?: number): number {
+  if (!durationMin || durationMin <= 0) return 350;
+  const raw = Math.round((durationMin * 8) / 25) * 25;
+  return Math.max(250, Math.min(700, raw));
+}
+
+export function computeDailyGoalMl(
+  profile: UserProfile,
+  workoutsForDay: WorkoutSession[],
+  weatherCache: WeatherCache | null
+): {
+  baseGoalMl: number;
+  workoutBoostMl: number;
+  totalGoalMl: number;
+} {
+  const baseGoalMl =
+    profile.manualWaterGoalMl ??
+    computeBaseWaterGoalMl(profile, weatherCache).recommendedBaseMl;
+  const workoutBoostMl = workoutsForDay
+    .filter((w) => !w.deletedAt && w.addHydrationBoost)
+    .reduce((sum, w) => sum + w.sweatBoostMl, 0);
+  return {
+    baseGoalMl,
+    workoutBoostMl,
+    totalGoalMl: baseGoalMl + workoutBoostMl,
+  };
+}
+
+/**
+ * Generates suggested sleep cycle bedtimes from the user's target wake-up time
+ * (using 90-minute sleep cycles + 14 minutes average sleep onset).
+ */
+export function computeSleepCycleRecommendations(targetWakeHHmm: string): SleepCycleOption[] {
+  const safeWake = /^\d{1,2}:\d{2}$/.test(targetWakeHHmm) ? targetWakeHHmm : '07:00';
+  const [wh, wm] = safeWake.split(':').map((v) => parseInt(v, 10) || 0);
+  const wakeTotalMin = wh * 60 + wm;
+  const fallAsleepBuffer = 14;
+
+  return [
+    {
+      cycles: 6,
+      durationHours: 9,
+      bedTimeHHmm: minutesToHHmm(wakeTotalMin - (6 * 90 + fallAsleepBuffer)),
+      label: 'Deep Recovery · 9h',
+      recommended: false,
+    },
+    {
+      cycles: 5,
+      durationHours: 7.5,
+      bedTimeHHmm: minutesToHHmm(wakeTotalMin - (5 * 90 + fallAsleepBuffer)),
+      label: 'Optimal · 7h 30m',
+      recommended: true,
+    },
+    {
+      cycles: 4,
+      durationHours: 6,
+      bedTimeHHmm: minutesToHHmm(wakeTotalMin - (4 * 90 + fallAsleepBuffer)),
+      label: 'Minimum · 6h',
+      recommended: false,
+    },
+  ];
+}
+
+function timeMinutesRelativeToMidnight(iso: string, centerHour = 23): number {
+  const d = new Date(iso);
+  let mins = d.getHours() * 60 + d.getMinutes();
+  if (d.getHours() < 12 && centerHour >= 18) {
+    mins += 24 * 60;
+  }
+  return mins;
+}
+
+/**
+ * Automatically learns approximate bedtime, wake-up time, and realistic sleep target
+ * from the user's actual logged nights.
+ */
+export function learnSleepSchedule(
+  sessions: SleepSession[],
+  profile: UserProfile
+): LearnedSleepSchedule {
+  const active = sessions
+    .filter((s) => !s.deletedAt && s.durationMin > 0)
+    .sort((a, b) => b.dateKey.localeCompare(a.dateKey));
+
+  const recent = active.slice(0, 14);
+  const cycleRec = computeSleepCycleRecommendations(profile.wakeTime)[1]; // 5-cycle optimal
+
+  if (recent.length < 2) {
+    return {
+      hasEnoughData: false,
+      nightsCount: recent.length,
+      learnedBedTimeHHmm: cycleRec.bedTimeHHmm,
+      learnedWakeTimeHHmm: profile.wakeTime,
+      avgDurationMin: recent[0]?.durationMin ?? 450,
+      recommendedTargetMin: 450, // 7h 30m science-backed default
+    };
+  }
+
+  const avgBedMins =
+    recent.reduce((sum, s) => sum + timeMinutesRelativeToMidnight(s.bedTimeISO, 23), 0) /
+    recent.length;
+  const avgWakeMins =
+    recent.reduce((sum, s) => sum + timeMinutesRelativeToMidnight(s.wakeTimeISO, 7), 0) /
+    recent.length;
+  const avgDurationMin = Math.round(
+    recent.reduce((sum, s) => sum + s.durationMin, 0) / recent.length
+  );
+
+  // If user's natural healthy sleep is around 7-8.5h, use at least 7.5h (450m) as baseline health target
+  const recommendedTargetMin = Math.max(450, Math.min(510, Math.round(avgDurationMin / 15) * 15));
+
+  return {
+    hasEnoughData: true,
+    nightsCount: recent.length,
+    learnedBedTimeHHmm: minutesToHHmm(avgBedMins),
+    learnedWakeTimeHHmm: minutesToHHmm(avgWakeMins),
+    avgDurationMin,
+    recommendedTargetMin,
+  };
+}
+
+function buildSleepCycleWindow(wakeDay: Date, wakeHHmm: string, bedHHmm: string, cutoffMin: number) {
+  const wakeDate = parseHHmmToday(wakeHHmm, wakeDay);
+  let bedDate = parseHHmmToday(bedHHmm, wakeDay);
+  if (bedDate.getTime() >= wakeDate.getTime()) {
+    bedDate = addDays(bedDate, -1);
+  }
+  const cutoffDate = new Date(bedDate.getTime() - cutoffMin * 60_000);
+  return {wakeDate, bedDate, cutoffDate};
+}
+
+export function computeBedtimeCutoffStatus(
+  profile: UserProfile,
+  sessions: SleepSession[],
+  now: Date = new Date(),
+  isActivelySleeping = false
+): BedtimeCutoffStatus {
+  const learned = learnSleepSchedule(sessions, profile);
+  const effectiveBedTimeHHmm = learned.hasEnoughData
+    ? learned.learnedBedTimeHHmm
+    : computeSleepCycleRecommendations(profile.wakeTime)[1].bedTimeHHmm;
+
+  const nowMs = now.getTime();
+  const cutoffMin = Math.max(0, profile.preSleepCutoffMin || 60);
+
+  // Evaluate sleep cycle ending today, tomorrow, and day+2 to handle past-midnight bedtimes cleanly
+  const cycles = [
+    buildSleepCycleWindow(now, profile.wakeTime, effectiveBedTimeHHmm, cutoffMin),
+    buildSleepCycleWindow(addDays(now, 1), profile.wakeTime, effectiveBedTimeHHmm, cutoffMin),
+    buildSleepCycleWindow(addDays(now, 2), profile.wakeTime, effectiveBedTimeHHmm, cutoffMin),
+  ];
+
+  const activeSleepCycle = cycles.find(
+    (c) => nowMs >= c.bedDate.getTime() && nowMs < c.wakeDate.getTime()
+  );
+  const activeCutoffCycle = cycles.find(
+    (c) => nowMs >= c.cutoffDate.getTime() && nowMs < c.bedDate.getTime()
+  );
+  const upcomingCycle =
+    cycles.find((c) => c.bedDate.getTime() > nowMs) ?? cycles[1];
+
+  const isSleepingHours = isActivelySleeping || Boolean(activeSleepCycle);
+  const isCutoffActive = !isSleepingHours && Boolean(activeCutoffCycle);
+
+  const refCycle = activeCutoffCycle ?? activeSleepCycle ?? upcomingCycle;
+  const minutesUntilCutoff = Math.round((refCycle.cutoffDate.getTime() - nowMs) / 60_000);
+
+  const cutoffHH = String(refCycle.cutoffDate.getHours()).padStart(2, '0');
+  const cutoffMM = String(refCycle.cutoffDate.getMinutes()).padStart(2, '0');
+
+  return {
+    effectiveBedTimeHHmm,
+    cutoffTimeFormatted: `${cutoffHH}:${cutoffMM}`,
+    cutoffDate: refCycle.cutoffDate,
+    bedDate: refCycle.bedDate,
+    isCutoffActive,
+    isSleepingHours,
+    minutesUntilCutoff,
+  };
+}
+
+export function computeHydrationPace(
+  profile: UserProfile,
+  sessions: SleepSession[],
+  todayLogs: HydrationLog[],
+  totalGoalMl: number,
+  todayIntakeMl: number,
+  now: Date = new Date(),
+  isActivelySleeping = false
+): HydrationPaceResult {
+  const cutoff = computeBedtimeCutoffStatus(profile, sessions, now, isActivelySleeping);
+  const wakeToday = parseHHmmToday(profile.wakeTime, now);
+  const lastWakeDate = wakeToday.getTime() <= now.getTime() ? wakeToday : addDays(wakeToday, -1);
+
+  const thirtyMinAgo = now.getTime() - 30 * 60_000;
+  const recent30MinMl = todayLogs
+    .filter((l) => !l.deletedAt && new Date(l.timestamp).getTime() >= thirtyMinAgo)
+    .reduce((sum, l) => sum + l.volumeMl, 0);
+
+  const inMorningBoostWindow =
+    !isActivelySleeping &&
+    now.getTime() >= wakeToday.getTime() &&
+    now.getTime() <= wakeToday.getTime() + 45 * 60_000 &&
+    todayIntakeMl < 350;
+
+  if (todayIntakeMl >= totalGoalMl) {
+    return {
+      expectedNowMl: totalGoalMl,
+      deltaMl: todayIntakeMl - totalGoalMl,
+      status: 'goal-met',
+      statusLabel: 'Daily hydration goal reached',
+      absorptionWarning: recent30MinMl > 750,
+      recent30MinMl,
+      inMorningBoostWindow,
+    };
+  }
+
+  if (cutoff.isSleepingHours) {
+    return {
+      expectedNowMl: todayIntakeMl,
+      deltaMl: 0,
+      status: 'sleeping',
+      statusLabel: isActivelySleeping ? 'Sleeping · Reminders paused' : 'Sleep quiet hours active',
+      absorptionWarning: recent30MinMl > 750,
+      recent30MinMl,
+      inMorningBoostWindow: false,
+    };
+  }
+
+  const activeWindowMs = Math.max(60 * 60_000, cutoff.cutoffDate.getTime() - lastWakeDate.getTime());
+  const elapsedMs = Math.min(activeWindowMs, Math.max(0, now.getTime() - lastWakeDate.getTime()));
+  const expectedNowMl = Math.round((totalGoalMl * (elapsedMs / activeWindowMs)) / 25) * 25;
+  const deltaMl = Math.round(todayIntakeMl - expectedNowMl);
+
+  let status: HydrationPaceResult['status'] = 'on-track';
+  let statusLabel = 'Right on pace for today';
+  if (deltaMl >= 150) {
+    status = 'ahead';
+    statusLabel = `${mlToDisplay(deltaMl, profile.volumeUnit)} ahead of schedule`;
+  } else if (deltaMl <= -150) {
+    status = 'behind';
+    statusLabel = `${mlToDisplay(Math.abs(deltaMl), profile.volumeUnit)} behind pace`;
+  }
+
+  return {
+    expectedNowMl,
+    deltaMl,
+    status,
+    statusLabel,
+    absorptionWarning: recent30MinMl > 750,
+    recent30MinMl,
+    inMorningBoostWindow,
+  };
+}
+
+export function evaluateSleepHealth(
+  sessions: SleepSession[],
+  profile: UserProfile
+): SleepEvaluation {
+  const active = sessions
+    .filter((s) => !s.deletedAt && s.durationMin > 0)
+    .sort((a, b) => b.dateKey.localeCompare(a.dateKey));
+
+  const learned = learnSleepSchedule(sessions, profile);
+  const recent7 = active.slice(0, 7);
+
+  if (recent7.length === 0) {
+    const cycle = computeSleepCycleRecommendations(profile.wakeTime)[1];
+    return {
+      verdict: 'insufficient-data',
+      headline: 'Log your first couple of nights so Tidewell can learn your rhythm',
+      summary: `Based on your ${formatTimeShort(profile.wakeTime)} wake target, aiming for bed around ${formatTimeShort(cycle.bedTimeHHmm)} gives you 5 full sleep cycles (7h 30m).`,
+      lastNightShortfallMin: 0,
+      avgDurationMin: 0,
+      avgSleepDebtMin: 0,
+      bedtimeSpreadMin: 0,
+      wakeSpreadMin: 0,
+      targetHitRatePct: 0,
+      recommendations: [
+        'Tap "Going to Sleep" when you head to bed, or quick-log last night if you forgot.',
+        `Stop drinking large amounts ${profile.preSleepCutoffMin}m before bedtime.`,
+      ],
+    };
+  }
+
+  const targetMin = learned.recommendedTargetMin;
+  const lastNight = recent7[0];
+  const lastNightShortfallMin = Math.max(0, targetMin - lastNight.durationMin);
+
+  const avgDurationMin = Math.round(
+    recent7.reduce((sum, s) => sum + s.durationMin, 0) / recent7.length
+  );
+  const avgSleepDebtMin = targetMin - avgDurationMin;
+  const hitCount = recent7.filter((s) => s.durationMin >= targetMin - 20).length;
+  const targetHitRatePct = Math.round((hitCount / recent7.length) * 100);
+
+  const bedMins = recent7.map((s) => timeMinutesRelativeToMidnight(s.bedTimeISO, 23));
+  const wakeMins = recent7.map((s) => timeMinutesRelativeToMidnight(s.wakeTimeISO, 7));
+
+  const bedtimeSpreadMin = bedMins.length > 1 ? Math.max(...bedMins) - Math.min(...bedMins) : 0;
+  const wakeSpreadMin = wakeMins.length > 1 ? Math.max(...wakeMins) - Math.min(...wakeMins) : 0;
+
+  const recommendations: string[] = [];
+  if (lastNightShortfallMin >= 30) {
+    recommendations.push(
+      `Last night you slept ${formatDuration(lastNightShortfallMin)} less than your ${formatDuration(targetMin)} target—consider winding down 30m earlier tonight.`
+    );
+  }
+  if (avgSleepDebtMin >= 35) {
+    const suggestedBed = computeSleepCycleRecommendations(profile.wakeTime)[1].bedTimeHHmm;
+    recommendations.push(
+      `Your 7-day average (${formatDuration(avgDurationMin)}) leaves ${formatDuration(avgSleepDebtMin)}/night debt. Aiming for ${formatTimeShort(suggestedBed)} restores 5 full cycles.`
+    );
+  }
+  if (bedtimeSpreadMin > 75) {
+    recommendations.push(
+      `Your bedtime shifted by ±${formatDuration(bedtimeSpreadMin / 2)} this week. Keeping bedtimes within ±30m stabilizes energy.`
+    );
+  }
+
+  let verdict: SleepEvaluation['verdict'] = 'on-track';
+  let headline = 'Sleep rhythm is steady — no major changes needed';
+  let summary = `Learned usual schedule: ${formatTimeShort(learned.learnedBedTimeHHmm)} → ${formatTimeShort(learned.learnedWakeTimeHHmm)} · Averaging ${formatDuration(avgDurationMin)}.`;
+
+  if (avgSleepDebtMin >= 45 || bedtimeSpreadMin >= 100 || lastNightShortfallMin >= 75) {
+    verdict = 'needs-improvement';
+    headline =
+      lastNightShortfallMin >= 45
+        ? `You slept ${formatDuration(lastNightShortfallMin)} less than usual`
+        : 'Needs improvement — sleep debt or irregular schedule';
+    summary = `Averaging ${formatDuration(avgDurationMin)} across ${recent7.length} nights (${targetHitRatePct}% on target).`;
+  } else if (avgSleepDebtMin >= 20 || bedtimeSpreadMin >= 55 || lastNightShortfallMin >= 30) {
+    verdict = 'minor-drift';
+    headline =
+      lastNightShortfallMin >= 30
+        ? `Slightly short last night (-${formatDuration(lastNightShortfallMin)})`
+        : 'Mostly solid — a small bedtime adjustment helps';
+    summary = `Averaging ${formatDuration(avgDurationMin)} · Learned bedtime around ${formatTimeShort(learned.learnedBedTimeHHmm)}.`;
+  }
+
+  if (recommendations.length === 0) {
+    recommendations.push(
+      `Your learned bedtime (~${formatTimeShort(learned.learnedBedTimeHHmm)}) aligns well with your ${formatTimeShort(profile.wakeTime)} wake target.`
+    );
+  }
+
+  return {
+    verdict,
+    headline,
+    summary,
+    lastNightShortfallMin,
+    avgDurationMin,
+    avgSleepDebtMin,
+    bedtimeSpreadMin,
+    wakeSpreadMin,
+    targetHitRatePct,
+    recommendations,
+  };
+}
+
+export function computeHydrationStreak(
+  logs: HydrationLog[],
+  workouts: WorkoutSession[],
+  profile: UserProfile,
+  weatherCache: WeatherCache | null,
+  todayKey: string = toDateKey()
+): {currentStreak: number; bestStreak: number; graceUsed: boolean} {
+  const byDay = new Map<string, number>();
+  for (const log of logs) {
+    if (log.deletedAt) continue;
+    byDay.set(log.dateKey, (byDay.get(log.dateKey) ?? 0) + log.volumeMl);
+  }
+
+  const checkDayMet = (dateKey: string): boolean => {
+    const dayWorkouts = workouts.filter((w) => !w.deletedAt && w.dateKey === dateKey);
+    const {totalGoalMl} = computeDailyGoalMl(profile, dayWorkouts, weatherCache);
+    const intake = byDay.get(dateKey) ?? 0;
+    return intake >= totalGoalMl * 0.9;
+  };
+
+  let currentStreak = 0;
+  let graceUsed = false;
+  let missesInGrace = 0;
+  const startDate = new Date();
+  const startOffset = checkDayMet(todayKey) ? 0 : -1;
+
+  for (let i = startOffset; i >= -365; i--) {
+    const key = toDateKey(addDays(startDate, i));
+    if (checkDayMet(key)) {
+      currentStreak++;
+    } else if (profile.streakGraceEnabled && missesInGrace === 0 && currentStreak > 0) {
+      missesInGrace++;
+      graceUsed = true;
+    } else {
+      break;
+    }
+  }
+
+  let bestStreak = currentStreak;
+  let run = 0;
+  for (let i = -365; i <= 0; i++) {
+    const key = toDateKey(addDays(startDate, i));
+    if (checkDayMet(key)) {
+      run++;
+      if (run > bestStreak) bestStreak = run;
+    } else {
+      run = 0;
+    }
+  }
+
+  return {currentStreak, bestStreak, graceUsed};
+}
+
+export function computeWorkoutConsistency(
+  workouts: WorkoutSession[],
+  now: Date = new Date()
+): {
+  workedOutToday: boolean;
+  daysActiveThisWeek: number;
+  daysActiveLast30: number;
+  weekDaysStatus: Array<{dateKey: string; label: string; active: boolean}>;
+} {
+  const activeDates = new Set(workouts.filter((w) => !w.deletedAt).map((w) => w.dateKey));
+  const todayKey = toDateKey(now);
+  const workedOutToday = activeDates.has(todayKey);
+
+  const dayOfWeek = (now.getDay() + 6) % 7;
+  const monday = addDays(now, -dayOfWeek);
+  const weekDaysStatus: Array<{dateKey: string; label: string; active: boolean}> = [];
+  let daysActiveThisWeek = 0;
+
+  for (let i = 0; i < 7; i++) {
+    const d = addDays(monday, i);
+    const key = toDateKey(d);
+    const active = activeDates.has(key);
+    if (active) daysActiveThisWeek++;
+    weekDaysStatus.push({
+      dateKey: key,
+      label: d.toLocaleDateString([], {weekday: 'narrow'}),
+      active,
+    });
+  }
+
+  let daysActiveLast30 = 0;
+  for (let i = 0; i < 30; i++) {
+    if (activeDates.has(toDateKey(addDays(now, -i)))) {
+      daysActiveLast30++;
+    }
+  }
+
+  return {workedOutToday, daysActiveThisWeek, daysActiveLast30, weekDaysStatus};
+}
+
+export interface OvertimeDayPoint {
+  dateKey: string;
+  label: string;
+  volumeMl: number;
+  goalMl: number;
+  sleepDurationMin: number;
+  sleepBedOffsetMin: number | null; // minutes from 20:00
+  sleepWakeOffsetMin: number | null; // minutes from 20:00
+  sleepGoalMin: number;
+  workedOut: boolean;
+  workoutDurationMin: number;
+}
+
+export interface OvertimeBarBucket {
+  key: string;
+  label: string;
+  rangeLabel: string;
+  daysCount: number;
+  avgVolumeMl: number;
+  avgGoalMl: number;
+  goalHitDays: number;
+  avgSleepMin: number;
+  sleepGoalMin: number;
+  sleepLoggedDays: number;
+  workoutDays: number;
+}
+
+export function buildOvertimeSeriesRange(
+  startDateKey: string,
+  endDateKey: string,
+  logs: HydrationLog[],
+  sleepSessions: SleepSession[],
+  workouts: WorkoutSession[],
+  profile: UserProfile,
+  weatherCache: WeatherCache | null
+): OvertimeDayPoint[] {
+  const startD = new Date(`${startDateKey}T12:00:00`);
+  const endD = new Date(`${endDateKey}T12:00:00`);
+  if (Number.isNaN(startD.getTime()) || Number.isNaN(endD.getTime()) || startD > endD) {
+    return [];
+  }
+
+  const diffDays = Math.min(730, Math.round((endD.getTime() - startD.getTime()) / 86_400_000) + 1);
+  const effectiveStart = addDays(endD, -(diffDays - 1));
+
+  // Index logs, workouts, sleep once in O(N) for fast 365-day / custom range performance
+  const logsByDay = new Map<string, number>();
+  for (const l of logs) {
+    if (l.deletedAt) continue;
+    logsByDay.set(l.dateKey, (logsByDay.get(l.dateKey) ?? 0) + l.volumeMl);
+  }
+
+  const workoutsByDay = new Map<string, WorkoutSession[]>();
+  for (const w of workouts) {
+    if (w.deletedAt) continue;
+    const arr = workoutsByDay.get(w.dateKey) ?? [];
+    arr.push(w);
+    workoutsByDay.set(w.dateKey, arr);
+  }
+
+  const sleepByDay = new Map<string, SleepSession>();
+  for (const s of sleepSessions) {
+    if (s.deletedAt) continue;
+    if (!sleepByDay.has(s.dateKey)) sleepByDay.set(s.dateKey, s);
+  }
+
+  const points: OvertimeDayPoint[] = [];
+  const learned = learnSleepSchedule(sleepSessions, profile);
+
+  for (let i = 0; i < diffDays; i++) {
+    const d = addDays(effectiveStart, i);
+    const key = toDateKey(d);
+    const dayWorkouts = workoutsByDay.get(key) ?? [];
+    const daySleep = sleepByDay.get(key);
+    const volumeMl = logsByDay.get(key) ?? 0;
+    const {totalGoalMl} = computeDailyGoalMl(profile, dayWorkouts, weatherCache);
+
+    let sleepBedOffsetMin: number | null = null;
+    let sleepWakeOffsetMin: number | null = null;
+    if (daySleep) {
+      const b = new Date(daySleep.bedTimeISO);
+      const w = new Date(daySleep.wakeTimeISO);
+
+      // Axis runs from 20:00 (0m) to 12:00 next day (960m)
+      let wMin = w.getHours() * 60 + w.getMinutes();
+      if (wMin < 20 * 60) wMin += 24 * 60;
+      const wakeRel = Math.min(960, Math.max(45, wMin - 20 * 60));
+
+      const rawDur = Math.max(30, daySleep.durationMin || Math.round((w.getTime() - b.getTime()) / 60_000));
+      const bedRel = Math.max(0, wakeRel - rawDur);
+
+      sleepBedOffsetMin = bedRel;
+      sleepWakeOffsetMin = Math.max(bedRel + 30, wakeRel);
+    }
+
+    const label =
+      diffDays <= 7
+        ? d.toLocaleDateString([], {weekday: 'short'})
+        : d.toLocaleDateString([], {month: 'short', day: 'numeric'});
+
+    points.push({
+      dateKey: key,
+      label,
+      volumeMl,
+      goalMl: totalGoalMl,
+      sleepDurationMin: daySleep?.durationMin ?? 0,
+      sleepBedOffsetMin,
+      sleepWakeOffsetMin,
+      sleepGoalMin: learned.recommendedTargetMin,
+      workedOut: dayWorkouts.length > 0,
+      workoutDurationMin: dayWorkouts.reduce((s, w) => s + (w.durationMin ?? 45), 0),
+    });
+  }
+
+  return points;
+}
+
+export function buildOvertimeSeries(
+  daysCount: number,
+  logs: HydrationLog[],
+  sleepSessions: SleepSession[],
+  workouts: WorkoutSession[],
+  profile: UserProfile,
+  weatherCache: WeatherCache | null
+): OvertimeDayPoint[] {
+  const end = new Date();
+  const start = addDays(end, -(daysCount - 1));
+  return buildOvertimeSeriesRange(
+    toDateKey(start),
+    toDateKey(end),
+    logs,
+    sleepSessions,
+    workouts,
+    profile,
+    weatherCache
+  );
+}
+
+export function bucketOvertimeSeries(
+  points: OvertimeDayPoint[],
+  bucketMode: 'daily' | 'weekly' | 'monthly'
+): OvertimeBarBucket[] {
+  if (points.length === 0) return [];
+
+  if (bucketMode === 'daily') {
+    return points.map((pt) => ({
+      key: pt.dateKey,
+      label: pt.label,
+      rangeLabel: pt.dateKey,
+      daysCount: 1,
+      avgVolumeMl: pt.volumeMl,
+      avgGoalMl: pt.goalMl,
+      goalHitDays: pt.volumeMl >= pt.goalMl * 0.9 ? 1 : 0,
+      avgSleepMin: pt.sleepDurationMin,
+      sleepGoalMin: pt.sleepGoalMin,
+      sleepLoggedDays: pt.sleepDurationMin > 0 ? 1 : 0,
+      workoutDays: pt.workedOut ? 1 : 0,
+    }));
+  }
+
+  if (bucketMode === 'weekly') {
+    const buckets: OvertimeBarBucket[] = [];
+    for (let i = 0; i < points.length; i += 7) {
+      const slice = points.slice(i, i + 7);
+      const first = slice[0];
+      const last = slice[slice.length - 1];
+      const sleepDays = slice.filter((d) => d.sleepDurationMin > 0);
+      buckets.push({
+        key: `${first.dateKey}_${last.dateKey}`,
+        label: new Date(`${first.dateKey}T12:00:00`).toLocaleDateString([], {
+          month: 'short',
+          day: 'numeric',
+        }),
+        rangeLabel: `${first.dateKey} → ${last.dateKey}`,
+        daysCount: slice.length,
+        avgVolumeMl: Math.round(slice.reduce((s, d) => s + d.volumeMl, 0) / slice.length),
+        avgGoalMl: Math.round(slice.reduce((s, d) => s + d.goalMl, 0) / slice.length),
+        goalHitDays: slice.filter((d) => d.volumeMl >= d.goalMl * 0.9).length,
+        avgSleepMin:
+          sleepDays.length > 0
+            ? Math.round(sleepDays.reduce((s, d) => s + d.sleepDurationMin, 0) / sleepDays.length)
+            : 0,
+        sleepGoalMin: first.sleepGoalMin,
+        sleepLoggedDays: sleepDays.length,
+        workoutDays: slice.filter((d) => d.workedOut).length,
+      });
+    }
+    return buckets;
+  }
+
+  // Monthly grouping (YYYY-MM)
+  const monthMap = new Map<string, OvertimeDayPoint[]>();
+  for (const pt of points) {
+    const monthKey = pt.dateKey.slice(0, 7);
+    const arr = monthMap.get(monthKey) ?? [];
+    arr.push(pt);
+    monthMap.set(monthKey, arr);
+  }
+
+  return Array.from(monthMap.entries()).map(([monthKey, slice]) => {
+    const d = new Date(`${monthKey}-15T12:00:00`);
+    const label = d.toLocaleDateString([], {month: 'short'});
+    const sleepDays = slice.filter((x) => x.sleepDurationMin > 0);
+    return {
+      key: monthKey,
+      label,
+      rangeLabel: d.toLocaleDateString([], {month: 'long', year: 'numeric'}),
+      daysCount: slice.length,
+      avgVolumeMl: Math.round(slice.reduce((s, x) => s + x.volumeMl, 0) / slice.length),
+      avgGoalMl: Math.round(slice.reduce((s, x) => s + x.goalMl, 0) / slice.length),
+      goalHitDays: slice.filter((x) => x.volumeMl >= x.goalMl * 0.9).length,
+      avgSleepMin:
+        sleepDays.length > 0
+          ? Math.round(sleepDays.reduce((s, x) => s + x.sleepDurationMin, 0) / sleepDays.length)
+          : 0,
+      sleepGoalMin: slice[0].sleepGoalMin,
+      sleepLoggedDays: sleepDays.length,
+      workoutDays: slice.filter((x) => x.workedOut).length,
+    };
+  });
+}
+
+export function computeDrinkBreakdownRange(
+  logs: HydrationLog[],
+  drinks: DrinkType[],
+  startDateKey: string,
+  endDateKey: string
+): Array<{drink: DrinkType; volumeMl: number; pct: number}> {
+  const byDrink = new Map<string, number>();
+  let grandTotal = 0;
+
+  for (const log of logs) {
+    if (log.deletedAt || log.dateKey < startDateKey || log.dateKey > endDateKey) continue;
+    byDrink.set(log.drinkTypeId, (byDrink.get(log.drinkTypeId) ?? 0) + log.volumeMl);
+    grandTotal += log.volumeMl;
+  }
+
+  return Array.from(byDrink.entries())
+    .map(([id, volumeMl]) => {
+      const drink = drinks.find((d) => d.id === id) ?? {
+        id,
+        name: 'Other',
+        colorHex: '#0284C7',
+        iconKey: 'droplet' as const,
+        defaultVolumeMl: 250,
+        archived: false,
+        updatedAt: '',
+      };
+      return {
+        drink,
+        volumeMl,
+        pct: grandTotal > 0 ? Math.round((volumeMl / grandTotal) * 100) : 0,
+      };
+    })
+    .sort((a, b) => b.volumeMl - a.volumeMl);
+}
+
+export function computeDrinkBreakdown(
+  logs: HydrationLog[],
+  drinks: DrinkType[],
+  daysCount: number
+): Array<{drink: DrinkType; volumeMl: number; pct: number}> {
+  const endKey = toDateKey(new Date());
+  const startKey = toDateKey(addDays(new Date(), -(daysCount - 1)));
+  return computeDrinkBreakdownRange(logs, drinks, startKey, endKey);
+}

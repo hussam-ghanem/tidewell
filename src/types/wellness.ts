@@ -1,0 +1,245 @@
+export type BiologicalSex = 'male' | 'female';
+export type FemaleModifier = 'none' | 'pregnant' | 'nursing';
+export type WeightUnit = 'kg' | 'lbs';
+export type VolumeUnit = 'ml' | 'oz';
+export type HeatTier = 'cool' | 'moderate' | 'warm' | 'hot';
+export type ActivityBaseline = 'sedentary' | 'moderate' | 'active';
+export type ThemeMode = 'light' | 'dark';
+
+export type DrinkIconKey =
+  | 'droplet'
+  | 'sparkles'
+  | 'coffee'
+  | 'tea'
+  | 'milk'
+  | 'zap'
+  | 'citrus'
+  | 'cup'
+  | 'wine';
+
+export interface SavedLocation {
+  name: string;
+  country: string;
+  admin1?: string;
+  latitude: number;
+  longitude: number;
+}
+
+export interface WeatherHourPoint {
+  hour: number;
+  tempC: number;
+  apparentTempC: number;
+}
+
+export interface WeatherCache {
+  fetchedAt: string;
+  dateKey: string;
+  locationName: string;
+  country: string;
+  currentTempC: number;
+  apparentTempC: number;
+  peakTempC: number;
+  minTempC: number;
+  weatherCode: number;
+  heatTier: HeatTier;
+  dynamicHeatBoostMl: number;
+  hourlyCurve: WeatherHourPoint[];
+  transitionNote: string;
+}
+
+export interface UserProfile {
+  sex: BiologicalSex;
+  femaleModifier: FemaleModifier;
+  weight: number;
+  weightUnit: WeightUnit;
+  volumeUnit: VolumeUnit;
+  wakeTime: string; // Target wake-up HH:mm
+  bedTime: string; // Fallback or cycle-selected bedtime HH:mm
+  sleepGoalHours: number; // Auto-guided from cycles or learned
+  preSleepCutoffMin: number;
+  baselineActivity: ActivityBaseline;
+  autoLinkWorkoutSweat: boolean;
+  manualWaterGoalMl: number | null;
+  streakGraceEnabled: boolean;
+  location: SavedLocation | null;
+  autoWeatherEnabled: boolean;
+  fallbackClimate: HeatTier;
+  onboardingComplete: boolean;
+  updatedAt: string;
+}
+
+export interface DrinkType {
+  id: string;
+  name: string;
+  colorHex: string;
+  iconKey: DrinkIconKey;
+  defaultVolumeMl: number;
+  archived: boolean;
+  updatedAt: string;
+}
+
+export interface CupPreset {
+  id: string;
+  label: string;
+  volumeMl: number;
+  drinkTypeId: string;
+  iconKey?: DrinkIconKey;
+  colorHex?: string;
+  pinnedToWidget: boolean;
+  isDefault?: boolean;
+  updatedAt: string;
+}
+
+export interface HydrationLog {
+  id: string;
+  dateKey: string; // YYYY-MM-DD
+  timestamp: string; // ISO
+  drinkTypeId: string;
+  volumeMl: number;
+  note?: string;
+  updatedAt: string;
+  deletedAt?: string;
+}
+
+export type SleepQuality = 'rested' | 'fair' | 'restless';
+
+export interface SleepSession {
+  id: string;
+  dateKey: string; // Wake-up YYYY-MM-DD
+  bedTimeISO: string;
+  wakeTimeISO: string;
+  durationMin: number;
+  quality: SleepQuality;
+  notes?: string;
+  updatedAt: string;
+  deletedAt?: string;
+}
+
+export type WorkoutCategory =
+  | 'workout'
+  | 'gym'
+  | 'running'
+  | 'walking'
+  | 'cycling'
+  | 'sports'
+  | 'home';
+
+export interface WorkoutSession {
+  id: string;
+  dateKey: string; // YYYY-MM-DD
+  timestamp: string; // ISO
+  category: WorkoutCategory;
+  durationMin?: number;
+  notes?: string;
+  addHydrationBoost: boolean;
+  sweatBoostMl: number;
+  updatedAt: string;
+  deletedAt?: string;
+}
+
+export type NotificationSoundId =
+  | 'water-drop'
+  | 'crystal-bell'
+  | 'bright-chime'
+  | 'loud-alarm'
+  | 'gentle-gong'
+  | 'custom';
+
+export interface ReminderSettings {
+  enabled: boolean;
+  mode: 'smart-deficit' | 'fixed-interval';
+  intervalMin: number;
+  respectSleepHours: boolean;
+  cutoffAlertEnabled: boolean;
+  soundEnabled: boolean;
+  soundId: NotificationSoundId;
+  soundVolume: number; // 0.2 to 1.0
+  customSoundDataUrl: string | null;
+  customSoundName: string | null;
+  browserNotificationsEnabled: boolean;
+  lastReminderSentAt: string | null;
+  pausedUntilISO: string | null;
+  cutoffDismissedDateKey: string | null;
+  cutoffSnoozedUntilISO: string | null;
+  updatedAt: string;
+}
+
+export interface WellnessSnapshot {
+  schemaVersion: number;
+  theme: ThemeMode;
+  profile: UserProfile;
+  drinks: DrinkType[];
+  cups: CupPreset[];
+  hydrationLogs: HydrationLog[];
+  sleepSessions: SleepSession[];
+  activeSleepStartISO: string | null;
+  workouts: WorkoutSession[];
+  reminders: ReminderSettings;
+  weatherCache: WeatherCache | null;
+  lastLocalSaveAt: string;
+}
+
+export interface SyncMetadata {
+  provider: 'local-only' | 'custom-later';
+  pendingChangesCount: number;
+  lastLocalSaveAt: string;
+  syncReady: boolean;
+}
+
+export interface StorageSyncAdapter {
+  loadSnapshot: () => WellnessSnapshot;
+  saveSnapshot: (snapshot: WellnessSnapshot) => void;
+  exportJson: (snapshot: WellnessSnapshot) => string;
+  importJson: (raw: string) => WellnessSnapshot;
+  getSyncMetadata: (snapshot: WellnessSnapshot) => SyncMetadata;
+}
+
+export interface HydrationPaceResult {
+  expectedNowMl: number;
+  deltaMl: number;
+  status: 'ahead' | 'on-track' | 'behind' | 'sleeping' | 'goal-met';
+  statusLabel: string;
+  absorptionWarning: boolean;
+  recent30MinMl: number;
+  inMorningBoostWindow: boolean;
+}
+
+export interface LearnedSleepSchedule {
+  hasEnoughData: boolean;
+  nightsCount: number;
+  learnedBedTimeHHmm: string;
+  learnedWakeTimeHHmm: string;
+  avgDurationMin: number;
+  recommendedTargetMin: number;
+}
+
+export interface SleepCycleOption {
+  cycles: number;
+  durationHours: number;
+  bedTimeHHmm: string;
+  label: string;
+  recommended: boolean;
+}
+
+export interface BedtimeCutoffStatus {
+  effectiveBedTimeHHmm: string;
+  cutoffTimeFormatted: string;
+  cutoffDate: Date;
+  bedDate: Date;
+  isCutoffActive: boolean;
+  isSleepingHours: boolean;
+  minutesUntilCutoff: number;
+}
+
+export interface SleepEvaluation {
+  verdict: 'on-track' | 'minor-drift' | 'needs-improvement' | 'insufficient-data';
+  headline: string;
+  summary: string;
+  lastNightShortfallMin: number; // >0 means slept less than target
+  avgDurationMin: number;
+  avgSleepDebtMin: number;
+  bedtimeSpreadMin: number;
+  wakeSpreadMin: number;
+  targetHitRatePct: number;
+  recommendations: string[];
+}
