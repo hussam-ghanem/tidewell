@@ -1277,7 +1277,7 @@ export const SettingsModal: React.FC<{
                       <strong className="font-mono-tabular text-slate-700 dark:text-slate-200">
                         {formatTimeShort(cutoffStatus.cutoffTimeFormatted)}
                       </strong>{' '}
-                      ({snapshot.profile.preSleepCutoffMin}m before bedtime)
+                      ({snapshot.profile.preSleepCutoffMin}m before bed · alerts 30m &amp; 5m prior)
                     </span>
                   </div>
                   <input
@@ -1517,8 +1517,8 @@ export const SettingsModal: React.FC<{
 
                   <p className="text-xs text-slate-500 dark:text-slate-400">
                     {snapshot.reminders.browserNotificationsEnabled
-                      ? `Scheduled outside the app: every ${snapshot.reminders.intervalMin}m and bedtime cutoff at ${formatTimeShort(cutoffStatus.cutoffTimeFormatted)}.`
-                      : 'Turn on push notifications to receive hydration nudges and bedtime cutoff alerts even when closed.'}
+                      ? `Scheduled outside the app: every ${snapshot.reminders.intervalMin}m, plus 30m & 5m warnings before your ${formatTimeShort(cutoffStatus.cutoffTimeFormatted)} cutoff.`
+                      : 'Turn on push notifications to receive hydration nudges and 30m / 5m pre-cutoff warnings even when closed.'}
                   </p>
 
                   {isNative && (

@@ -13,6 +13,7 @@ import {
 } from './wellnessEngine';
 import {HydrationLog, SleepSession, UserProfile} from '../types/wellness';
 import {createTrailingDebouncer} from './debouncer';
+import {CutoffNotifLedger, evaluateCutoffPreAlerts} from './cutoffNotifications';
 
 const baseProfile: UserProfile = {
   sex: 'male',
@@ -260,5 +261,93 @@ test('createTrailingDebouncer coalesces rapid calls and supports synchronous flu
   await new Promise((r) => setTimeout(r, 70));
   assert.deepEqual(flushed, [30, 55]);
 });
+
+test('evaluateCutoffPreAlerts sends 30m and 5m warnings at most once and never triggers after cutoff starts', () => {
+  const cutoffDate = new Date(2026, 11, 1, 22, 0, 0); // 10:00 PM
+  let ledger: CutoffNotifLedger | null = null;
+
+  // 29 min before cutoff -> fires pre30 once
+  const pre30 = evaluateCutoffPreAlerts({
+    cutoffEnabled: true,
+    cutoffDate,
+    cutoffTimeFormatted: '22:00',
+    now: new Date(2026, 11, 1, 21, 31, 0),
+    remainingMl: 350,
+    volumeUnit: 'ml',
+    ledger,
+  });
+  assert.ok(pre30);
+  assert.equal(pre30.stage, 'pre30');
+  assert.match(pre30.body, /350 ml left/);
+  ledger = {cycleKey: pre30.cycleKey, stages: [pre30.stage]};
+
+  // Reopening app 1 minute later at 21:32 -> suppressed
+  const dupPre30 = evaluateCutoffPreAlerts({
+    cutoffEnabled: true,
+    cutoffDate,
+    cutoffTimeFormatted: '22:00',
+    now: new Date(2026, 11, 1, 21, 32, 0),
+    remainingMl: 350,
+    volumeUnit: 'ml',
+    ledger,
+  });
+  assert.equal(dupPre30, null);
+
+  // 4 min before cutoff -> fires pre5 once
+  const pre5 = evaluateCutoffPreAlerts({
+    cutoffEnabled: true,
+    cutoffDate,
+    cutoffTimeFormatted: '22:00',
+    now: new Date(2026, 11, 1, 21, 56, 0),
+    remainingMl: 0,
+    volumeUnit: 'ml',
+    ledger,
+  });
+  assert.ok(pre5);
+  assert.equal(pre5.stage, 'pre5');
+  assert.match(pre5.body, /Daily goal is complete/);
+  ledger = {cycleKey: pre5.cycleKey, stages: [...ledger.stages, pre5.stage]};
+
+  // Reopening app at 21:58 or 22:15 (after cutoff started) -> never triggers phone notification
+  assert.equal(
+    evaluateCutoffPreAlerts({
+      cutoffEnabled: true,
+      cutoffDate,
+      cutoffTimeFormatted: '22:00',
+      now: new Date(2026, 11, 1, 21, 58, 0),
+      remainingMl: 0,
+      volumeUnit: 'ml',
+      ledger,
+    }),
+    null
+  );
+  assert.equal(
+    evaluateCutoffPreAlerts({
+      cutoffEnabled: true,
+      cutoffDate,
+      cutoffTimeFormatted: '22:00',
+      now: new Date(2026, 11, 1, 22, 15, 0),
+      remainingMl: 200,
+      volumeUnit: 'ml',
+      ledger,
+    }),
+    null
+  );
+
+  // Next day resets cleanly
+  const nextDayCutoff = new Date(2026, 11, 2, 22, 0, 0);
+  const nextDayPre30 = evaluateCutoffPreAlerts({
+    cutoffEnabled: true,
+    cutoffDate: nextDayCutoff,
+    cutoffTimeFormatted: '22:00',
+    now: new Date(2026, 11, 2, 21, 30, 0),
+    remainingMl: 400,
+    volumeUnit: 'ml',
+    ledger,
+  });
+  assert.ok(nextDayPre30);
+  assert.equal(nextDayPre30.stage, 'pre30');
+});
+
 
 

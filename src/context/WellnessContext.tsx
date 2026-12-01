@@ -50,6 +50,11 @@ import {
   syncWidgetStateToNative,
 } from '../utils/nativeWidgetBridge';
 import {createTrailingDebouncer} from '../utils/debouncer';
+import {
+  evaluateCutoffPreAlerts,
+  readCutoffNotifLedger,
+  recordCutoffNotifSent,
+} from '../utils/cutoffNotifications';
 
 interface ToastState {
   id: string;
@@ -143,7 +148,6 @@ export const WellnessProvider: React.FC<{children: React.ReactNode}> = ({childre
   const [widgetDrainReady, setWidgetDrainReady] = useState<boolean>(() => !isNativeAndroidApp());
 
   const toastTimerRef = useRef<number | null>(null);
-  const cutoffNotifiedKeyRef = useRef<string | null>(null);
   const lastWidgetSyncSignatureRef = useRef<string>('');
   const lastReminderSignatureRef = useRef<string>('');
 
@@ -601,16 +605,22 @@ export const WellnessProvider: React.FC<{children: React.ReactNode}> = ({childre
     now,
   ]);
 
-  // Live Bedtime Cutoff Trigger (fires notification, sound & toast when cutoff window begins)
+  // Smart Pre-Cutoff Reminders (30m & 5m before cutoff; strictly once per cycle, never on app reopen during cutoff)
   useEffect(() => {
-    if (!snapshot.reminders.cutoffAlertEnabled) return;
-    if (!cutoffStatus.isCutoffActive) {
-      cutoffNotifiedKeyRef.current = null;
-      return;
-    }
-    if (cutoffNotifiedKeyRef.current === todayKey) return;
+    const ledger = readCutoffNotifLedger();
+    const trigger = evaluateCutoffPreAlerts({
+      cutoffEnabled: snapshot.reminders.cutoffAlertEnabled,
+      cutoffDate: cutoffStatus.cutoffDate,
+      cutoffTimeFormatted: cutoffStatus.cutoffTimeFormatted,
+      now,
+      remainingMl: Math.max(0, totalGoalMl - todayIntakeMl),
+      volumeUnit: snapshot.profile.volumeUnit,
+      ledger,
+    });
+    if (!trigger) return;
 
-    cutoffNotifiedKeyRef.current = todayKey;
+    recordCutoffNotifSent(trigger.cycleKey, trigger.stage);
+
     if (snapshot.reminders.soundEnabled) {
       playReminderSound({
         soundId: snapshot.reminders.soundId,
@@ -620,25 +630,28 @@ export const WellnessProvider: React.FC<{children: React.ReactNode}> = ({childre
       });
     }
     if (typeof navigator !== 'undefined' && 'vibrate' in navigator) {
-      navigator.vibrate?.([140, 70, 140]);
+      navigator.vibrate?.([110, 60, 110]);
     }
-    showToast(`Stop drinking cutoff reached (${snapshot.profile.preSleepCutoffMin}m before bed)`);
-    if (snapshot.reminders.browserNotificationsEnabled) {
-      sendBrowserNotification(
-        'Stop Drinking Cutoff Reached',
-        `Taper fluids now (${snapshot.profile.preSleepCutoffMin}m before bedtime) for deeper uninterrupted sleep.`
-      );
+    showToast(trigger.toastMessage);
+
+    // On native Android, AlarmManager delivers the exact background/phone notification for -30m and -5m.
+    // Only send via browser/SW channel on web/PWA so opening the app never creates duplicate phone notifications.
+    if (snapshot.reminders.browserNotificationsEnabled && !isNativeAndroidApp()) {
+      sendBrowserNotification(trigger.title, trigger.body);
     }
   }, [
-    cutoffStatus.isCutoffActive,
+    now,
     snapshot.reminders.cutoffAlertEnabled,
     snapshot.reminders.soundEnabled,
     snapshot.reminders.soundId,
     snapshot.reminders.soundVolume,
     snapshot.reminders.customSoundDataUrl,
     snapshot.reminders.browserNotificationsEnabled,
-    snapshot.profile.preSleepCutoffMin,
-    todayKey,
+    snapshot.profile.volumeUnit,
+    cutoffStatus.cutoffDate,
+    cutoffStatus.cutoffTimeFormatted,
+    totalGoalMl,
+    todayIntakeMl,
     showToast,
   ]);
 
@@ -1265,19 +1278,12 @@ export const WellnessProvider: React.FC<{children: React.ReactNode}> = ({childre
         variant: 'cutoff',
       });
     }
-    if (snapshot.reminders.browserNotificationsEnabled) {
-      sendBrowserNotification(
-        'Stop Drinking Cutoff Reached',
-        'Taper fluids now so your sleep stays uninterrupted.'
-      );
-    }
     window.setTimeout(() => setManualTestCutoff(false), 8_000);
   }, [
     snapshot.reminders.soundEnabled,
     snapshot.reminders.soundId,
     snapshot.reminders.soundVolume,
     snapshot.reminders.customSoundDataUrl,
-    snapshot.reminders.browserNotificationsEnabled,
   ]);
 
   const resetAllData = useCallback(() => {

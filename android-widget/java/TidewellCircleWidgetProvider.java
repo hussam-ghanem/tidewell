@@ -86,14 +86,16 @@ public class TidewellCircleWidgetProvider extends AppWidgetProvider {
         // Keep Bitmap <= 320px (~409 KB) so RemoteViews never exceeds Android's 1MB Binder transaction limit
         int size = Math.max(160, Math.min(320, pxSize));
         Bitmap bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
-        // Set exact intrinsic density so ImageView wraps the orb cleanly at targetCircleDp (~1x1) on any DPI screen
-        int targetDpi = Math.max(DisplayMetrics.DENSITY_HIGH, Math.round((size / (float) Math.max(60, targetCircleDp)) * 160f));
+        int targetDpi = Math.max(
+                DisplayMetrics.DENSITY_HIGH,
+                Math.round((size / (float) Math.max(60, targetCircleDp)) * 160f)
+        );
         bitmap.setDensity(targetDpi);
 
         Canvas canvas = new Canvas(bitmap);
         float center = size / 2f;
 
-        // Floating circular orb backdrop so the 1x1 circle stands out crisply over any wallpaper
+        // Floating circular orb backdrop so the center 1x1 circle stands out crisply over any wallpaper
         Paint orbBg = new Paint(Paint.ANTI_ALIAS_FLAG);
         orbBg.setStyle(Paint.Style.FILL);
         orbBg.setColor(0xF5FFFFFF);
@@ -127,25 +129,25 @@ public class TidewellCircleWidgetProvider extends AppWidgetProvider {
             canvas.drawArc(oval, -90f, sweep, false, progressPaint);
         }
 
-        // Percentage text centered cleanly inside ring
+        // Percentage centered cleanly inside ring
         Paint pctPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         pctPaint.setColor(0xFF0F172A);
         pctPaint.setTextAlign(Paint.Align.CENTER);
         pctPaint.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.BOLD));
-        pctPaint.setTextSize(size * 0.24f);
+        pctPaint.setTextSize(size * 0.25f);
 
-        // Subtle "+cup" subtitle inside ring below percentage
+        // 1-tap default cup volume right below percentage inside circle
         Paint subPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         subPaint.setColor(accentColor);
         subPaint.setTextAlign(Paint.Align.CENTER);
         subPaint.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.BOLD));
-        subPaint.setTextSize(size * 0.10f);
+        subPaint.setTextSize(size * 0.11f);
 
         String pctLabel = state.percent + "%";
         String tapLabel = "+" + TidewellWidgetStore.formatVolume(defaultCup.volumeMl, state.unit, true);
 
         canvas.drawText(pctLabel, center, center + size * 0.04f, pctPaint);
-        canvas.drawText(tapLabel, center, center + size * 0.18f, subPaint);
+        canvas.drawText(tapLabel, center, center + size * 0.19f, subPaint);
 
         return bitmap;
     }
@@ -155,25 +157,37 @@ public class TidewellCircleWidgetProvider extends AppWidgetProvider {
         TidewellWidgetStore.CupItem defaultCup = TidewellWidgetStore.readDefaultCup(context);
         RemoteViews views = new RemoteViews(context.getPackageName(), R.layout.appwidget_tidewell_circle);
 
-        String intakeShort = TidewellWidgetStore.formatVolume(state.intakeMl, state.unit, false)
-                + "/"
-                + TidewellWidgetStore.formatVolume(state.goalMl, state.unit, true);
-        views.setTextViewText(R.id.txt_circle_intake, intakeShort);
+        String intakeStr = TidewellWidgetStore.formatVolume(state.intakeMl, state.unit, true);
+        String goalStr = "/ " + TidewellWidgetStore.formatVolume(state.goalMl, state.unit, true);
+        String compactStr = TidewellWidgetStore.formatVolume(state.intakeMl, state.unit, false)
+                + "/" + TidewellWidgetStore.formatVolume(state.goalMl, state.unit, true);
 
+        views.setTextViewText(R.id.txt_circle_intake, intakeStr);
+        views.setTextViewText(R.id.txt_circle_goal, goalStr);
+        views.setTextViewText(R.id.txt_circle_compact_fallback, compactStr);
+
+        float density = context.getResources().getDisplayMetrics().density;
         views.setViewVisibility(R.id.txt_circle_cutoff_badge, View.VISIBLE);
         views.setTextViewText(R.id.txt_circle_cutoff_badge, "Cutoff " + state.cutoffTimeLabel);
         if (state.cutoffActive) {
+            int padH = Math.round(6f * density);
+            int padV = Math.round(2f * density);
+            views.setViewPadding(R.id.txt_circle_cutoff_badge, padH, padV, padH, padV);
             views.setInt(R.id.txt_circle_cutoff_badge, "setBackgroundResource", R.drawable.widget_cutoff_bg);
             views.setTextColor(R.id.txt_circle_cutoff_badge, 0xFF3730A3);
         } else {
+            views.setViewPadding(R.id.txt_circle_cutoff_badge, 0, 0, 0, 0);
             views.setInt(R.id.txt_circle_cutoff_badge, "setBackgroundResource", 0);
-            views.setTextColor(R.id.txt_circle_cutoff_badge, 0xFF475569);
+            views.setTextColor(R.id.txt_circle_cutoff_badge, 0xFFFFFFFF);
         }
 
-        String lastText = state.lastLogMs > 0L
-                ? "Last: " + TidewellWidgetStore.formatTimeAgo(state.lastLogMs) + " · " + state.lastDrinkName
-                : "Last: None today";
-        views.setTextViewText(R.id.txt_circle_last_log, lastText);
+        if (state.lastLogMs > 0L) {
+            views.setTextViewText(R.id.txt_circle_last_log, "Last: " + TidewellWidgetStore.formatTimeAgo(state.lastLogMs));
+            views.setTextViewText(R.id.txt_circle_last_drink, state.lastDrinkName);
+        } else {
+            views.setTextViewText(R.id.txt_circle_last_log, "No logs today");
+            views.setTextViewText(R.id.txt_circle_last_drink, defaultCup.label);
+        }
 
         int cupColor = TidewellWidgetStore.parseColorSafe(defaultCup.colorHex, 0xFF0284C7);
         int ringAccent = state.cutoffActive ? 0xFF4F46E5 : cupColor;
@@ -192,52 +206,50 @@ public class TidewellCircleWidgetProvider extends AppWidgetProvider {
             hDp = Math.max(110, isLandscape ? minH : maxH);
         }
 
-        // On 3-column+ grids (3x3, 4x3, 5x3, etc., >=175dp wide), keep transparent 1x1 left & right spacers visible
-        // so the circle stays ~1x1 in the middle of the screen; hide spacers only if shrunk compactly (<175dp wide).
-        boolean useSideSpacers = wDp >= 175;
-        int spacerVis = useSideSpacers ? View.VISIBLE : View.GONE;
-        views.setViewVisibility(R.id.circle_spacer_left, spacerVis);
-        views.setViewVisibility(R.id.circle_spacer_right, spacerVis);
+        // On 3-column+ widgets (3x3, 3x2, 4x3, 5x3), place intake/goal on left flank and cutoff/last on right flank,
+        // leaving the background transparent and the ~1x1 circle centered in the middle with nothing above/below it.
+        boolean showSideInfo = wDp >= 175;
+        views.setViewVisibility(R.id.circle_left_info, showSideInfo ? View.VISIBLE : View.GONE);
+        views.setViewVisibility(R.id.circle_right_info, showSideInfo ? View.VISIBLE : View.GONE);
+        views.setViewVisibility(R.id.txt_circle_compact_fallback, showSideInfo ? View.GONE : View.VISIBLE);
 
-        // Keep the center circle ~1x1 cell in size (66-104dp) even when widget spans 3x3 or wider,
-        // while staying bounded by vertical height so nothing clips on shorter 3x2/2x2 spans.
-        int maxCircleByH = Math.max(66, hDp - 78);
-        int maxCircleByW = useSideSpacers
-                ? Math.max(66, Math.min(104, Math.round(wDp / 3f)))
-                : Math.max(66, wDp - 34);
-        int targetCircleDp = Math.max(66, Math.min(104, Math.min(maxCircleByW, maxCircleByH)));
+        // Scale flank typography comfortably without horizontal clipping
+        boolean wideFlanks = wDp >= 250;
+        float intakeSp = wideFlanks ? 16.5f : 14.5f;
+        float goalSp = wideFlanks ? 12.5f : 11.0f;
+        float cutoffSp = wideFlanks ? 12.0f : 10.5f;
+        float lastSp = wideFlanks ? 12.5f : 11.0f;
+        float drinkSp = wideFlanks ? 11.5f : 10.5f;
+        views.setTextViewTextSize(R.id.txt_circle_intake, TypedValue.COMPLEX_UNIT_SP, intakeSp);
+        views.setTextViewTextSize(R.id.txt_circle_goal, TypedValue.COMPLEX_UNIT_SP, goalSp);
+        views.setTextViewTextSize(R.id.txt_circle_cutoff_badge, TypedValue.COMPLEX_UNIT_SP, cutoffSp);
+        views.setTextViewTextSize(R.id.txt_circle_last_log, TypedValue.COMPLEX_UNIT_SP, lastSp);
+        views.setTextViewTextSize(R.id.txt_circle_last_drink, TypedValue.COMPLEX_UNIT_SP, drinkSp);
 
-        float headerSp = targetCircleDp >= 92 ? 10.5f : 9.5f;
-        float subSp = targetCircleDp >= 92 ? 9.0f : 8.5f;
-        float pillSp = targetCircleDp >= 92 ? 10.0f : 9.5f;
-        views.setTextViewTextSize(R.id.txt_circle_intake, TypedValue.COMPLEX_UNIT_SP, headerSp);
-        views.setTextViewTextSize(R.id.txt_circle_cutoff_badge, TypedValue.COMPLEX_UNIT_SP, subSp);
-        views.setTextViewTextSize(R.id.txt_circle_last_log, TypedValue.COMPLEX_UNIT_SP, subSp);
-        views.setTextViewTextSize(R.id.txt_circle_cup_action, TypedValue.COMPLEX_UNIT_SP, pillSp);
+        int maxCircleByH = showSideInfo ? Math.max(72, hDp - 16) : Math.max(66, hDp - 34);
+        int maxCircleByW = showSideInfo
+                ? Math.max(72, Math.min(108, Math.round(wDp / 3f)))
+                : Math.max(66, wDp - 24);
+        int targetCircleDp = Math.max(66, Math.min(108, Math.min(maxCircleByW, maxCircleByH)));
 
-        float density = context.getResources().getDisplayMetrics().density;
         float renderScale = Math.min(3.0f, Math.max(2.0f, density));
         int pxSize = Math.max(160, Math.min(320, Math.round(targetCircleDp * renderScale)));
 
         Bitmap ringBitmap = renderCircleRingBitmap(state, defaultCup, ringAccent, pxSize, targetCircleDp);
         views.setImageViewBitmap(R.id.img_circle_gauge, ringBitmap);
 
-        int iconRes = TidewellWidgetStore.drawableResForIcon(defaultCup.iconKey);
-        views.setImageViewResource(R.id.img_circle_cup_icon, iconRes);
-        views.setInt(R.id.img_circle_cup_icon, "setColorFilter", 0xFFFFFFFF);
-        views.setTextViewText(
-                R.id.txt_circle_cup_action,
-                "+" + TidewellWidgetStore.formatVolume(defaultCup.volumeMl, state.unit, true)
-                        + " · " + defaultCup.label
-        );
+        // Tap left or right flank info to open Tidewell app
+        Intent openLeftIntent = new Intent(context, MainActivity.class);
+        openLeftIntent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        PendingIntent openLeftPending = PendingIntent.getActivity(context, 30, openLeftIntent, pendingFlags());
+        views.setOnClickPendingIntent(R.id.circle_left_info, openLeftPending);
 
-        // Tap top status chip to open Tidewell app
-        Intent openAppIntent = new Intent(context, MainActivity.class);
-        openAppIntent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
-        PendingIntent openPending = PendingIntent.getActivity(context, 30, openAppIntent, pendingFlags());
-        views.setOnClickPendingIntent(R.id.circle_header_area, openPending);
+        Intent openRightIntent = new Intent(context, MainActivity.class);
+        openRightIntent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        PendingIntent openRightPending = PendingIntent.getActivity(context, 31, openRightIntent, pendingFlags());
+        views.setOnClickPendingIntent(R.id.circle_right_info, openRightPending);
 
-        // Tap center 1x1 circle orb or bottom pill to log Default Cup in 1 tap (left/right flanks stay non-clickable)
+        // Tap center 1x1 circle orb to log Default Cup in 1 tap
         Intent ringIntent = new Intent(context, TidewellCircleWidgetProvider.class);
         ringIntent.setAction(ACTION_LOG_DEFAULT);
         ringIntent.setData(Uri.parse("tidewell://circle-default-log/ring"));
@@ -249,18 +261,6 @@ public class TidewellCircleWidgetProvider extends AppWidgetProvider {
                 pendingFlags()
         );
         views.setOnClickPendingIntent(R.id.btn_circle_ring_log, ringPending);
-
-        Intent pillIntent = new Intent(context, TidewellCircleWidgetProvider.class);
-        pillIntent.setAction(ACTION_LOG_DEFAULT);
-        pillIntent.setData(Uri.parse("tidewell://circle-default-log/pill"));
-        pillIntent.addFlags(Intent.FLAG_RECEIVER_FOREGROUND | Intent.FLAG_INCLUDE_STOPPED_PACKAGES);
-        PendingIntent pillPending = PendingIntent.getBroadcast(
-                context,
-                301,
-                pillIntent,
-                pendingFlags()
-        );
-        views.setOnClickPendingIntent(R.id.btn_circle_pill_log, pillPending);
 
         manager.updateAppWidget(widgetId, views);
         ringBitmap.recycle();

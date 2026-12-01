@@ -14,9 +14,14 @@ public final class TidewellAlarmScheduler {
 
     public static final String ACTION_HYDRATION_REMINDER = "com.tidewell.app.ACTION_HYDRATION_REMINDER";
     public static final String ACTION_CUTOFF_ALERT = "com.tidewell.app.ACTION_CUTOFF_ALERT";
+    public static final String ACTION_CUTOFF_PRE_30 = "com.tidewell.app.ACTION_CUTOFF_PRE_30";
+    public static final String ACTION_CUTOFF_PRE_5 = "com.tidewell.app.ACTION_CUTOFF_PRE_5";
+    public static final String ACTION_CUTOFF_WINDOW_SYNC = "com.tidewell.app.ACTION_CUTOFF_WINDOW_SYNC";
 
     private static final int REQ_HYDRATION = 7001;
-    private static final int REQ_CUTOFF = 7002;
+    private static final int REQ_CUTOFF_PRE_30 = 7002;
+    private static final int REQ_CUTOFF_PRE_5 = 7003;
+    private static final int REQ_CUTOFF_SYNC = 7004;
 
     static final String KEY_PUSH_ENABLED = "push_notifications_enabled";
     static final String KEY_REMINDERS_ENABLED = "reminders_enabled";
@@ -34,6 +39,8 @@ public final class TidewellAlarmScheduler {
     static final String KEY_WAKE_MM = "wake_mm";
     static final String KEY_BED_HH = "bed_hh";
     static final String KEY_BED_MM = "bed_mm";
+    static final String KEY_LAST_PRE30_CYCLE = "last_cutoff_pre30_cycle";
+    static final String KEY_LAST_PRE5_CYCLE = "last_cutoff_pre5_cycle";
 
     private TidewellAlarmScheduler() {}
 
@@ -102,7 +109,7 @@ public final class TidewellAlarmScheduler {
                 .putInt(KEY_WAKE_MM, clampMinute(wakeMin))
                 .putInt(KEY_BED_HH, clampHour(bedHour))
                 .putInt(KEY_BED_MM, clampMinute(bedMin))
-                .apply();
+                .commit();
 
         rescheduleAll(context);
     }
@@ -158,25 +165,39 @@ public final class TidewellAlarmScheduler {
             cancelAlarm(context, REQ_HYDRATION, ACTION_HYDRATION_REMINDER);
         }
 
-        // 2. Schedule Daily Bedtime Cutoff Alarm
+        // 2. Schedule Pre-Cutoff Warnings (30m & 5m before cutoff) + Silent Widget Sync at Cutoff
+        int cutoffHH = p.getInt(KEY_CUTOFF_HH, 22);
+        int cutoffMM = p.getInt(KEY_CUTOFF_MM, 0);
         if (pushEnabled && cutoffEnabled) {
-            int cutoffHH = p.getInt(KEY_CUTOFF_HH, 22);
-            int cutoffMM = p.getInt(KEY_CUTOFF_MM, 0);
-            long cutoffAt = nextDailyTimestampMs(cutoffHH, cutoffMM, nowMs + 60_000L);
-            scheduleAlarm(context, REQ_CUTOFF, ACTION_CUTOFF_ALERT, cutoffAt);
+            long pre30At = nextDailyTimestampWithOffsetMs(cutoffHH, cutoffMM, -30, nowMs + 30_000L);
+            long pre5At = nextDailyTimestampWithOffsetMs(cutoffHH, cutoffMM, -5, nowMs + 30_000L);
+            scheduleAlarm(context, REQ_CUTOFF_PRE_30, ACTION_CUTOFF_PRE_30, pre30At);
+            scheduleAlarm(context, REQ_CUTOFF_PRE_5, ACTION_CUTOFF_PRE_5, pre5At);
         } else {
-            cancelAlarm(context, REQ_CUTOFF, ACTION_CUTOFF_ALERT);
+            cancelAlarm(context, REQ_CUTOFF_PRE_30, ACTION_CUTOFF_PRE_30);
+            cancelAlarm(context, REQ_CUTOFF_PRE_5, ACTION_CUTOFF_PRE_5);
         }
+
+        // Always keep widget cutoff active status in sync right when cutoff window opens (no notification)
+        long syncAt = nextDailyTimestampWithOffsetMs(cutoffHH, cutoffMM, 0, nowMs + 30_000L);
+        scheduleAlarm(context, REQ_CUTOFF_SYNC, ACTION_CUTOFF_WINDOW_SYNC, syncAt);
     }
 
     public static long nextDailyTimestampMs(int hour24, int minute, long afterMs) {
+        return nextDailyTimestampWithOffsetMs(hour24, minute, 0, afterMs);
+    }
+
+    public static long nextDailyTimestampWithOffsetMs(int hour24, int minute, int offsetMin, long afterMs) {
         Calendar cal = Calendar.getInstance();
         cal.setTimeInMillis(afterMs);
         cal.set(Calendar.HOUR_OF_DAY, clampHour(hour24));
         cal.set(Calendar.MINUTE, clampMinute(minute));
         cal.set(Calendar.SECOND, 0);
         cal.set(Calendar.MILLISECOND, 0);
-        if (cal.getTimeInMillis() <= afterMs + 60_000L) {
+        if (offsetMin != 0) {
+            cal.add(Calendar.MINUTE, offsetMin);
+        }
+        while (cal.getTimeInMillis() <= afterMs) {
             cal.add(Calendar.DAY_OF_YEAR, 1);
         }
         return cal.getTimeInMillis();

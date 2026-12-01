@@ -28,7 +28,8 @@ public class TidewellNotificationReceiver extends BroadcastReceiver {
                 || Intent.ACTION_MY_PACKAGE_REPLACED.equals(action)
                 || Intent.ACTION_TIME_CHANGED.equals(action)
                 || Intent.ACTION_TIMEZONE_CHANGED.equals(action)
-                || Intent.ACTION_DATE_CHANGED.equals(action)) {
+                || Intent.ACTION_DATE_CHANGED.equals(action)
+                || TidewellAlarmScheduler.ACTION_CUTOFF_WINDOW_SYNC.equals(action)) {
             TidewellAlarmScheduler.rescheduleAll(context);
             TidewellWidgetProvider.updateAll(context);
             TidewellCompactWidgetProvider.updateAll(context);
@@ -42,8 +43,11 @@ public class TidewellNotificationReceiver extends BroadcastReceiver {
 
         if (TidewellAlarmScheduler.ACTION_HYDRATION_REMINDER.equals(action)) {
             handleHydrationReminder(context, p);
-        } else if (TidewellAlarmScheduler.ACTION_CUTOFF_ALERT.equals(action)) {
-            handleCutoffAlert(context, p);
+        } else if (TidewellAlarmScheduler.ACTION_CUTOFF_PRE_30.equals(action)) {
+            handlePreCutoffAlert(context, p, 30);
+        } else if (TidewellAlarmScheduler.ACTION_CUTOFF_PRE_5.equals(action)
+                || TidewellAlarmScheduler.ACTION_CUTOFF_ALERT.equals(action)) {
+            handlePreCutoffAlert(context, p, 5);
         }
     }
 
@@ -91,27 +95,58 @@ public class TidewellNotificationReceiver extends BroadcastReceiver {
         TidewellAlarmScheduler.setNextHydrationDueMs(context, nowMs + intervalMin * 60_000L);
     }
 
-    private void handleCutoffAlert(Context context, SharedPreferences p) {
-        if (!p.getBoolean(TidewellAlarmScheduler.KEY_CUTOFF_ENABLED, true)) return;
+    private void handlePreCutoffAlert(Context context, SharedPreferences p, int minutesBefore) {
+        if (!p.getBoolean(TidewellAlarmScheduler.KEY_CUTOFF_ENABLED, true)) {
+            TidewellAlarmScheduler.rescheduleAll(context);
+            return;
+        }
 
-        int cutoffBeforeMin = Math.max(5, p.getInt(TidewellAlarmScheduler.KEY_CUTOFF_BEFORE_MIN, 60));
         String cutoffLabel = p.getString(TidewellAlarmScheduler.KEY_CUTOFF_LABEL, "10:00 PM");
+        String cycleKey = TidewellWidgetStore.todayDateKey() + "@" + cutoffLabel;
+        String prefKey = minutesBefore >= 20
+                ? TidewellAlarmScheduler.KEY_LAST_PRE30_CYCLE
+                : TidewellAlarmScheduler.KEY_LAST_PRE5_CYCLE;
+
+        // Guarantee strictly once per cycle even if alarms are rescheduled or time jumps
+        if (cycleKey.equals(p.getString(prefKey, ""))) {
+            TidewellAlarmScheduler.rescheduleAll(context);
+            return;
+        }
+        p.edit().putString(prefKey, cycleKey).commit();
+
+        TidewellWidgetStore.WidgetSnapshot snap = TidewellWidgetStore.readSnapshot(context);
+        int remainingMl = Math.max(0, snap.goalMl - snap.intakeMl);
         boolean soundOn = p.getBoolean(TidewellAlarmScheduler.KEY_SOUND_ENABLED, true);
+
+        String title;
+        String body;
+        if (minutesBefore >= 20) {
+            title = "Cutoff in 30 min (" + cutoffLabel + ")";
+            if (remainingMl > 0) {
+                body = TidewellWidgetStore.formatVolume(remainingMl, snap.unit, true)
+                        + " left today — good time to finish a glass before your bedtime taper.";
+            } else {
+                body = "Daily goal reached — wrap up any final sips before your bedtime taper.";
+            }
+        } else {
+            title = "5 min until fluid cutoff (" + cutoffLabel + ")";
+            if (remainingMl > 0) {
+                body = TidewellWidgetStore.formatVolume(remainingMl, snap.unit, true)
+                        + " left today — take one last small sip now, then rest easy.";
+            } else {
+                body = "Daily goal is complete — wind down fluids now for deeper uninterrupted sleep.";
+            }
+        }
 
         postNotification(
                 context,
                 NOTIF_ID_CUTOFF,
-                "Stop Drinking Cutoff (" + cutoffLabel + ")",
-                "Bedtime is about " + cutoffBeforeMin + " min away. Taper fluids now for deeper sleep.",
+                title,
+                body,
                 soundOn
         );
 
-        // Refresh all home-screen widgets so active cutoff indicator updates immediately
-        TidewellWidgetProvider.updateAll(context);
-        TidewellCompactWidgetProvider.updateAll(context);
-        TidewellCircleWidgetProvider.updateAll(context);
-
-        // Reschedule for tomorrow's cutoff window
+        // Schedule next day's cycle
         TidewellAlarmScheduler.rescheduleAll(context);
     }
 
@@ -138,7 +173,7 @@ public class TidewellNotificationReceiver extends BroadcastReceiver {
                     withSound ? "Hydration Reminders" : "Hydration Reminders (Silent)",
                     NotificationManager.IMPORTANCE_HIGH
             );
-            channel.setDescription("Smart hydration nudges and bedtime fluid cutoff alerts");
+            channel.setDescription("Smart hydration nudges and pre-cutoff heads-up alerts");
             channel.enableVibration(true);
             if (!withSound) {
                 channel.setSound(null, null);
