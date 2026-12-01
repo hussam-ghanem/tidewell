@@ -219,6 +219,8 @@ export interface SleepCycleOption {
   bedTimeHHmm: string;
   label: string;
   recommended: boolean;
+  isRecovery?: boolean;
+  shiftEarlierMin?: number;
 }
 
 export interface BedtimeCutoffStatus {
@@ -243,5 +245,7 @@ export interface SleepEvaluation {
   targetHitRatePct: number;
   bedtimeDriftDirection?: 'steady' | 'later' | 'earlier' | 'irregular';
   latestBedtimeShiftMin?: number;
+  recoveryNudgeMin?: number;
+  recommendedBedTimeHHmm?: string;
   recommendations: string[];
 }

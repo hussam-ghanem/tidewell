@@ -341,7 +341,7 @@ export const HomeView: React.FC<HomeViewProps> = ({onNavigate, onOpenSettings}) 
           </div>
         </motion.div>
 
-        {/* Box 2: Sleep (Bigger tactile card, opens Sleep page) */}
+        {/* Box 2: Sleep (Indigo tab gradient matching SleepView hero) */}
         <motion.div
           role="button"
           tabIndex={0}
@@ -354,68 +354,70 @@ export const HomeView: React.FC<HomeViewProps> = ({onNavigate, onOpenSettings}) 
               onNavigate('sleep');
             }
           }}
-          className="cursor-pointer group rounded-[26px] bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 hover:border-indigo-400 dark:hover:border-indigo-600 p-5 sm:p-6 shadow-sm flex flex-col justify-between min-h-[168px] sm:min-h-[224px] transition"
+          className="cursor-pointer group rounded-[26px] bg-gradient-to-br from-indigo-600 via-indigo-700 to-slate-900 dark:from-indigo-950 dark:via-slate-900 dark:to-slate-950 text-white p-5 sm:p-6 shadow-lg shadow-indigo-950/15 dark:shadow-none border border-indigo-500/25 dark:border-slate-800 flex flex-col justify-between min-h-[168px] sm:min-h-[224px] transition"
         >
           <div className="flex items-start justify-between gap-3">
             <div className="flex items-center gap-3">
-              <div className="w-12 h-12 rounded-2xl bg-indigo-50 dark:bg-indigo-950/70 text-indigo-600 dark:text-indigo-400 flex items-center justify-center shrink-0">
+              <div className="w-12 h-12 rounded-2xl bg-white/15 backdrop-blur-sm text-white flex items-center justify-center shrink-0">
                 <Moon className="w-6 h-6" />
               </div>
               <div>
-                <h2 className="text-lg font-bold tracking-tight text-slate-900 dark:text-white">
+                <h2 className="text-lg font-bold tracking-tight text-white">
                   Sleep
                 </h2>
-                <p className="text-xs text-slate-500 dark:text-slate-400">
+                <p className="text-xs text-indigo-100/90">
                   {snapshot.activeSleepStartISO
                     ? 'Sleep timer active'
-                    : learnedSleep.hasEnoughData
-                      ? 'Adaptive sleep rhythm'
-                      : 'Bedtime & recovery'}
+                    : sleepEval.recoveryNudgeMin && sleepEval.recoveryNudgeMin > 0
+                      ? 'Recovery schedule active'
+                      : learnedSleep.hasEnoughData
+                        ? 'Adaptive sleep rhythm'
+                        : 'Bedtime & recovery'}
                 </p>
               </div>
             </div>
 
             {snapshot.activeSleepStartISO ? (
-              <span className="w-3 h-3 rounded-full bg-indigo-500 animate-pulse mt-1" />
+              <span className="w-3 h-3 rounded-full bg-emerald-400 animate-pulse mt-1" />
             ) : (
-              <ArrowUpRight className="w-4 h-4 text-slate-400 group-hover:text-indigo-600 dark:group-hover:text-indigo-400 transition-colors shrink-0" />
+              <ArrowUpRight className="w-4 h-4 text-indigo-200 group-hover:translate-x-0.5 group-hover:-translate-y-0.5 transition-transform shrink-0" />
             )}
           </div>
 
           <div className="my-4">
-            <div className="font-mono-tabular text-2xl sm:text-[26px] font-extrabold tracking-tight text-slate-900 dark:text-white">
+            <div className="font-mono-tabular text-2xl sm:text-[26px] font-extrabold tracking-tight text-white">
               {snapshot.activeSleepStartISO
                 ? 'Asleep'
                 : displaySleepDay
                   ? formatDuration(displaySleepDay.totalDurationMin)
                   : formatTimeShort(snapshot.profile.wakeTime)}
             </div>
-            <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+            <p className="mt-1 text-xs text-indigo-100/85">
               {snapshot.activeSleepStartISO
                 ? `Started at ${formatTimeShort(snapshot.activeSleepStartISO)} · Tap to wake up`
                 : displaySleepDay
                   ? displaySleepDay.dateKey === todayKey
-                    ? `${displaySleepDay.sessions.length > 1 ? `Today (${displaySleepDay.sessions.length} sleeps)` : displaySleepDay.hasMainSleep ? 'Today' : 'Nap today'} · Wake ${formatTimeShort(snapshot.profile.wakeTime)}`
+                    ? `${displaySleepDay.sessions.length > 1 ? `Today (${displaySleepDay.sessions.length} sleeps)` : displaySleepDay.hasMainSleep ? 'Today' : 'Day sleep today'} · Wake ${formatTimeShort(snapshot.profile.wakeTime)}`
                     : `${displaySleepDay.dateKey} · Wake target ${formatTimeShort(snapshot.profile.wakeTime)}`
                   : `Target wake-up · Cutoff ${formatTimeShort(cutoffStatus.cutoffTimeFormatted)}`}
             </p>
           </div>
 
-          <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-100 dark:border-slate-800 text-xs">
-            <span className="text-slate-600 dark:text-slate-300 truncate">
+          <div className="flex items-center justify-between gap-2 pt-2 border-t border-white/15 text-xs">
+            <span className="text-indigo-100/90 truncate">
               {sleepEval.lastNightShortfallMin >= 30 && !snapshot.activeSleepStartISO
                 ? `${formatDuration(sleepEval.lastNightShortfallMin)} shortfall`
                 : sleepEval.bedtimeSpreadMin >= 60 && !snapshot.activeSleepStartISO
                   ? `±${formatDuration(sleepEval.bedtimeSpreadMin / 2)} bedtime drift`
                   : `Bedtime ~${formatTimeShort(cutoffStatus.effectiveBedTimeHHmm)}`}
             </span>
-            <span className="font-semibold text-indigo-600 dark:text-indigo-400 shrink-0">
+            <span className="font-semibold text-white shrink-0">
               Open Sleep
             </span>
           </div>
         </motion.div>
 
-        {/* Box 3: Workout (Bigger tactile card, opens Workouts page) */}
+        {/* Box 3: Workout (Emerald-teal tab gradient matching WorkoutsView hero) */}
         <motion.div
           role="button"
           tabIndex={0}
@@ -428,54 +430,54 @@ export const HomeView: React.FC<HomeViewProps> = ({onNavigate, onOpenSettings}) 
               onNavigate('workouts');
             }
           }}
-          className="cursor-pointer group rounded-[26px] bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 hover:border-emerald-400 dark:hover:border-emerald-600 p-5 sm:p-6 shadow-sm flex flex-col justify-between min-h-[168px] sm:min-h-[224px] transition"
+          className="cursor-pointer group rounded-[26px] bg-gradient-to-br from-emerald-600 via-emerald-700 to-teal-900 dark:from-emerald-950 dark:via-slate-900 dark:to-teal-950 text-white p-5 sm:p-6 shadow-lg shadow-emerald-950/15 dark:shadow-none border border-emerald-500/25 dark:border-slate-800 flex flex-col justify-between min-h-[168px] sm:min-h-[224px] transition"
         >
           <div className="flex items-start justify-between gap-3">
             <div className="flex items-center gap-3">
-              <div className="w-12 h-12 rounded-2xl bg-emerald-50 dark:bg-emerald-950/70 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0">
+              <div className="w-12 h-12 rounded-2xl bg-white/15 backdrop-blur-sm text-white flex items-center justify-center shrink-0">
                 <Dumbbell className="w-6 h-6" />
               </div>
               <div>
-                <h2 className="text-lg font-bold tracking-tight text-slate-900 dark:text-white">
+                <h2 className="text-lg font-bold tracking-tight text-white">
                   Workout
                 </h2>
-                <p className="text-xs text-slate-500 dark:text-slate-400">
+                <p className="text-xs text-emerald-100/90">
                   Exercise &amp; activity
                 </p>
               </div>
             </div>
 
             {workoutConsistency.workedOutToday ? (
-              <div className="w-7 h-7 rounded-full bg-emerald-100 dark:bg-emerald-950 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0">
+              <div className="w-7 h-7 rounded-full bg-white text-emerald-700 flex items-center justify-center shrink-0 shadow-xs">
                 <Check className="w-4 h-4" />
               </div>
             ) : (
-              <ArrowUpRight className="w-4 h-4 text-slate-400 group-hover:text-emerald-600 dark:group-hover:text-emerald-400 transition-colors shrink-0" />
+              <ArrowUpRight className="w-4 h-4 text-emerald-200 group-hover:translate-x-0.5 group-hover:-translate-y-0.5 transition-transform shrink-0" />
             )}
           </div>
 
           <div className="my-4">
-            <div className="font-mono-tabular text-2xl sm:text-[26px] font-extrabold tracking-tight text-slate-900 dark:text-white">
+            <div className="font-mono-tabular text-2xl sm:text-[26px] font-extrabold tracking-tight text-white">
               {workoutConsistency.workedOutToday
                 ? todayWorkouts[0].durationMin
                   ? `${todayWorkouts[0].durationMin} min`
                   : 'Done'
                 : `${workoutConsistency.daysActiveThisWeek} / 7 days`}
             </div>
-            <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+            <p className="mt-1 text-xs text-emerald-100/85">
               {workoutConsistency.workedOutToday
                 ? `${WORKOUT_CATEGORY_LABELS[todayWorkouts[0].category]} logged today`
                 : 'Active days this week'}
             </p>
           </div>
 
-          <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-100 dark:border-slate-800 text-xs">
-            <span className="text-slate-600 dark:text-slate-300 truncate">
+          <div className="flex items-center justify-between gap-2 pt-2 border-t border-white/15 text-xs">
+            <span className="text-emerald-100/90 truncate">
               {workoutConsistency.daysActiveLast30 > 0
                 ? `${workoutConsistency.daysActiveLast30} active days in 30d`
                 : 'No sessions logged yet'}
             </span>
-            <span className="font-semibold text-emerald-600 dark:text-emerald-400 shrink-0">
+            <span className="font-semibold text-white shrink-0">
               Open Workouts
             </span>
           </div>

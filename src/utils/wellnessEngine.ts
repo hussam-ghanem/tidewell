@@ -173,28 +173,39 @@ export function computeDailyGoalMl(
 
 /**
  * Generates suggested sleep cycle bedtimes from the user's target wake-up time
- * (using 90-minute sleep cycles + 14 minutes average sleep onset).
+ * (using 90-minute sleep cycles + 14 minutes average sleep onset), optionally
+ * applying a gentle earlier recovery nudge (<=30 min) when recovering sleep debt.
  */
-export function computeSleepCycleRecommendations(targetWakeHHmm: string): SleepCycleOption[] {
+export function computeSleepCycleRecommendations(
+  targetWakeHHmm: string,
+  recoveryNudgeMin = 0
+): SleepCycleOption[] {
   const safeWake = /^\d{1,2}:\d{2}$/.test(targetWakeHHmm) ? targetWakeHHmm : '07:00';
   const [wh, wm] = safeWake.split(':').map((v) => parseInt(v, 10) || 0);
   const wakeTotalMin = wh * 60 + wm;
   const fallAsleepBuffer = 14;
+  const clampedNudge = Math.max(0, Math.min(30, Math.round(recoveryNudgeMin)));
 
   return [
     {
       cycles: 6,
       durationHours: 9,
       bedTimeHHmm: minutesToHHmm(wakeTotalMin - (6 * 90 + fallAsleepBuffer)),
-      label: 'Deep Recovery · 9h',
+      label: clampedNudge > 0 ? 'Catch-Up Tonight · 9h' : 'Deep Recovery · 9h',
       recommended: false,
+      isRecovery: clampedNudge > 0,
     },
     {
       cycles: 5,
       durationHours: 7.5,
-      bedTimeHHmm: minutesToHHmm(wakeTotalMin - (5 * 90 + fallAsleepBuffer)),
-      label: 'Optimal · 7h 30m',
+      bedTimeHHmm: minutesToHHmm(wakeTotalMin - (5 * 90 + fallAsleepBuffer + clampedNudge)),
+      label:
+        clampedNudge > 0
+          ? `Recovery · 7h 30m (+${clampedNudge}m early)`
+          : 'Optimal · 7h 30m',
       recommended: true,
+      isRecovery: clampedNudge > 0,
+      shiftEarlierMin: clampedNudge > 0 ? clampedNudge : undefined,
     },
     {
       cycles: 4,
@@ -288,8 +299,9 @@ export function computeSleepInterval(
 }
 
 /**
- * Classifies shorter same-day daytime sleep periods as naps so they add to
- * daily total sleep without distorting overnight bedtime/wake-up learning.
+ * Classifies daytime sleep periods (naps and longer daytime catch-up rests up to 6h)
+ * so 100% of their duration counts toward daily sleep totals & debt recovery
+ * without pulling overnight bedtime/wake-up learning into midday hours.
  */
 export function isDaytimeNap(session: SleepSession): boolean {
   const b = new Date(session.bedTimeISO);
@@ -299,17 +311,16 @@ export function isDaytimeNap(session: SleepSession): boolean {
       ? session.durationMin
       : Math.max(0, Math.round((w.getTime() - b.getTime()) / 60_000));
 
-  if (dur <= 0 || dur > 240) return false;
-  if (session.notes?.toLowerCase().includes('nap')) return true;
+  if (dur <= 0 || dur > 360) return false;
+  const noteLower = session.notes?.toLowerCase() ?? '';
+  if (noteLower.includes('nap') || noteLower.includes('day sleep')) return true;
 
   const sameDay = toDateKey(b) === toDateKey(w);
   if (!sameDay) return false;
 
   const bedHour = b.getHours();
   const wakeHour = w.getHours();
-  // Catch morning, afternoon, and short same-day evening rests (up to 3h before 10 PM)
-  return (bedHour >= 7 && bedHour <= 21 && wakeHour >= 8 && wakeHour <= 22 && dur <= 180)
-    || (bedHour >= 8 && bedHour <= 20 && wakeHour >= 9 && wakeHour <= 22);
+  return bedHour >= 6 && bedHour <= 20 && wakeHour >= 7 && wakeHour <= 22;
 }
 
 export function summarizeSleepByDay(sessions: SleepSession[]): SleepDaySummary[] {
@@ -407,16 +418,119 @@ function buildSleepCycleWindow(wakeDay: Date, wakeHHmm: string, bedHHmm: string,
   return {wakeDate, bedDate, cutoffDate};
 }
 
+function hhmmToMinutes(hhmm: string): number {
+  const safe = /^\d{1,2}:\d{2}$/.test(hhmm) ? hhmm : '23:16';
+  const [h, m] = safe.split(':').map((v) => parseInt(v, 10) || 0);
+  return h * 60 + m;
+}
+
+function computeAdaptiveSleepGuidance(
+  sessions: SleepSession[],
+  profile: UserProfile
+): {
+  daySummaries: SleepDaySummary[];
+  mainDays: SleepDaySummary[];
+  recent7: SleepDaySummary[];
+  learned: LearnedSleepSchedule;
+  cycle: SleepCycleOption;
+  extraDayRecoveryMin: number;
+  lastNightShortfallMin: number;
+  avgDurationMin: number;
+  avgSleepDebtMin: number;
+  recoveryNudgeMin: number;
+  recommendedBedTimeHHmm: string;
+} {
+  const daySummaries = summarizeSleepByDay(sessions);
+  const mainDays = daySummaries.filter((d) => d.hasMainSleep);
+  const learned = learnSleepSchedule(sessions, profile);
+  const baseCycle = computeSleepCycleRecommendations(profile.wakeTime)[1];
+
+  if (mainDays.length === 0) {
+    const totalDayRest = daySummaries.slice(0, 7).reduce((s, d) => s + d.totalDurationMin, 0);
+    const avgDayRest = daySummaries.length > 0 ? Math.round(totalDayRest / Math.min(7, daySummaries.length)) : 0;
+    return {
+      daySummaries,
+      mainDays,
+      recent7: [],
+      learned,
+      cycle: baseCycle,
+      extraDayRecoveryMin: daySummaries[0]?.totalDurationMin ?? 0,
+      lastNightShortfallMin: 0,
+      avgDurationMin: avgDayRest,
+      avgSleepDebtMin: 0,
+      recoveryNudgeMin: 0,
+      recommendedBedTimeHHmm: baseCycle.bedTimeHHmm,
+    };
+  }
+
+  const recent7 = mainDays.slice(0, 7);
+  const latestMainDate = recent7[0].dateKey;
+  // Day-sleep-only days logged AFTER the latest main night count as catch-up credit toward recovery
+  const extraDayRecoveryMin = daySummaries
+    .filter((d) => !d.hasMainSleep && d.dateKey > latestMainDate)
+    .reduce((sum, d) => sum + d.totalDurationMin, 0);
+
+  const targetMin = learned.recommendedTargetMin;
+  const effectiveLatestTotal = recent7[0].totalDurationMin + extraDayRecoveryMin;
+  const lastNightShortfallMin = Math.max(0, targetMin - effectiveLatestTotal);
+
+  const totalWindowMin =
+    recent7.reduce((sum, d) => sum + d.totalDurationMin, 0) + extraDayRecoveryMin;
+  const avgDurationMin = Math.round(totalWindowMin / recent7.length);
+  const avgSleepDebtMin = Math.max(0, targetMin - avgDurationMin);
+
+  let recoveryNudgeMin = 0;
+  if (avgSleepDebtMin >= 45 || lastNightShortfallMin >= 75) {
+    const deficit = Math.max(avgSleepDebtMin, lastNightShortfallMin);
+    recoveryNudgeMin = Math.min(30, Math.max(15, Math.round((deficit * 0.35) / 5) * 5));
+  }
+
+  const targetBedMin = hhmmToMinutes(baseCycle.bedTimeHHmm);
+  const learnedBedMin = hhmmToMinutes(learned.learnedBedTimeHHmm);
+  let anchorBedMin = learned.hasEnoughData ? learnedBedMin : targetBedMin;
+
+  if (recoveryNudgeMin > 0) {
+    // When recovering sleep debt, keep recommended bedtime from drifting late after short nights
+    // and gently pull tonight's bedtime up to 30m earlier than target (or preserve an even earlier healthy anchor)
+    const recoveryTargetMin = targetBedMin - recoveryNudgeMin;
+    const shiftVsTarget = signedCircularDiffMin(anchorBedMin, targetBedMin);
+    if (shiftVsTarget > 0) {
+      anchorBedMin = recoveryTargetMin;
+    } else {
+      const nudgedUserMin = anchorBedMin - Math.min(recoveryNudgeMin, 20);
+      anchorBedMin =
+        signedCircularDiffMin(nudgedUserMin, recoveryTargetMin) < 0
+          ? nudgedUserMin
+          : recoveryTargetMin;
+    }
+  }
+
+  const recommendedBedTimeHHmm = minutesToHHmm(anchorBedMin);
+  const cycle = computeSleepCycleRecommendations(profile.wakeTime, recoveryNudgeMin)[1];
+
+  return {
+    daySummaries,
+    mainDays,
+    recent7,
+    learned,
+    cycle,
+    extraDayRecoveryMin,
+    lastNightShortfallMin,
+    avgDurationMin,
+    avgSleepDebtMin,
+    recoveryNudgeMin,
+    recommendedBedTimeHHmm,
+  };
+}
+
 export function computeBedtimeCutoffStatus(
   profile: UserProfile,
   sessions: SleepSession[],
   now: Date = new Date(),
   isActivelySleeping = false
 ): BedtimeCutoffStatus {
-  const learned = learnSleepSchedule(sessions, profile);
-  const effectiveBedTimeHHmm = learned.hasEnoughData
-    ? learned.learnedBedTimeHHmm
-    : computeSleepCycleRecommendations(profile.wakeTime)[1].bedTimeHHmm;
+  const guidance = computeAdaptiveSleepGuidance(sessions, profile);
+  const effectiveBedTimeHHmm = guidance.recommendedBedTimeHHmm;
 
   const nowMs = now.getTime();
   const cutoffMin = Math.max(0, profile.preSleepCutoffMin ?? 60);
@@ -540,9 +654,19 @@ export function evaluateSleepHealth(
   sessions: SleepSession[],
   profile: UserProfile
 ): SleepEvaluation {
-  const daySummaries = summarizeSleepByDay(sessions);
-  const learned = learnSleepSchedule(sessions, profile);
-  const cycle = computeSleepCycleRecommendations(profile.wakeTime)[1];
+  const guidance = computeAdaptiveSleepGuidance(sessions, profile);
+  const {
+    daySummaries,
+    recent7,
+    learned,
+    cycle,
+    extraDayRecoveryMin,
+    lastNightShortfallMin,
+    avgDurationMin,
+    avgSleepDebtMin,
+    recoveryNudgeMin,
+    recommendedBedTimeHHmm,
+  } = guidance;
 
   if (daySummaries.length === 0) {
     return {
@@ -555,46 +679,51 @@ export function evaluateSleepHealth(
       bedtimeSpreadMin: 0,
       wakeSpreadMin: 0,
       targetHitRatePct: 0,
+      recoveryNudgeMin: 0,
+      recommendedBedTimeHHmm: cycle.bedTimeHHmm,
       recommendations: [
-        'Tap "I\'m Going to Sleep" when you head to bed, or log past sleep and daytime naps anytime.',
+        'Tap "I\'m Going to Sleep" when you head to bed, or log past nights and daytime sleeps anytime.',
         `Stop drinking large amounts ${profile.preSleepCutoffMin}m before bedtime.`,
       ],
     };
   }
 
-  const mainDays = daySummaries.filter((d) => d.hasMainSleep);
-  if (mainDays.length === 0) {
-    const latestNapDay = daySummaries[0];
+  if (recent7.length === 0) {
+    const latestDay = daySummaries[0];
+    const totalDayCount = daySummaries.length;
     return {
       verdict: 'insufficient-data',
-      headline: `${formatDuration(latestNapDay.totalDurationMin)} nap logged — add night sleep to learn your rhythm`,
-      summary: `Daytime naps add toward your 24h rest total, while overnight sleep sets your ${formatTimeShort(cycle.bedTimeHHmm)} → ${formatTimeShort(profile.wakeTime)} schedule.`,
+      headline:
+        totalDayCount >= 2
+          ? `${formatDuration(avgDurationMin)} avg day sleep across ${totalDayCount} days`
+          : `${formatDuration(latestDay.totalDurationMin)} day sleep logged — counts toward daily rest`,
+      summary: `Day sleeps add directly to your 24h recovery total. Log overnight sleep when ready so Tidewell can align your ${formatTimeShort(cycle.bedTimeHHmm)} → ${formatTimeShort(profile.wakeTime)} clock.`,
       lastNightShortfallMin: 0,
-      avgDurationMin: latestNapDay.totalDurationMin,
+      avgDurationMin,
       avgSleepDebtMin: 0,
       bedtimeSpreadMin: 0,
       wakeSpreadMin: 0,
       targetHitRatePct: 0,
+      recoveryNudgeMin: 0,
+      recommendedBedTimeHHmm: cycle.bedTimeHHmm,
       recommendations: [
-        'Log at least 2 overnight nights so Tidewell can track sleep debt and bedtime consistency.',
-        `Keep daytime naps brief (20–90 min) so evening sleep drive stays strong.`,
+        'All day sleeps count toward your daily sleep total and help close sleep debt.',
+        'Log at least 2 overnight sleeps so Tidewell can track bedtime drift and nocturnal rhythm.',
       ],
     };
   }
 
-  const recent7 = mainDays.slice(0, 7);
   const targetMin = learned.recommendedTargetMin;
   const lastNight = recent7[0];
-  const lastNightShortfallMin = Math.max(0, targetMin - lastNight.totalDurationMin);
-
-  const avgDurationMin = Math.round(
-    recent7.reduce((sum, d) => sum + d.totalDurationMin, 0) / recent7.length
-  );
-  const avgSleepDebtMin = Math.max(0, targetMin - avgDurationMin);
-  const hitCount = recent7.filter((d) => d.totalDurationMin >= targetMin - 20).length;
+  const effectiveLastTotal = lastNight.totalDurationMin + extraDayRecoveryMin;
+  const hitCount = recent7.filter((d, idx) => {
+    const credit = idx === 0 ? extraDayRecoveryMin : 0;
+    return d.totalDurationMin + credit >= targetMin - 20;
+  }).length;
   const targetHitRatePct = Math.round((hitCount / recent7.length) * 100);
 
-  const [cycleBedH, cycleBedM] = cycle.bedTimeHHmm.split(':').map((v) => parseInt(v, 10) || 0);
+  const baseCycle = computeSleepCycleRecommendations(profile.wakeTime)[1];
+  const [cycleBedH, cycleBedM] = baseCycle.bedTimeHHmm.split(':').map((v) => parseInt(v, 10) || 0);
   const targetBedMin = cycleBedH * 60 + cycleBedM;
   const bedIsos = recent7.map((d) => d.mainSession.bedTimeISO);
   const wakeIsos = recent7.map((d) => d.mainSession.wakeTimeISO);
@@ -632,8 +761,12 @@ export function evaluateSleepHealth(
 
   const recommendations: string[] = [];
   if (lastNightShortfallMin >= 30) {
+    const recoveryPhrase =
+      recoveryNudgeMin > 0
+        ? `Tonight's bedtime target gently shifted ${recoveryNudgeMin}m earlier (${formatTimeShort(recommendedBedTimeHHmm)}) so you catch up steadily without throwing off your clock.`
+        : `Aim for bed ~30m earlier tonight (${formatTimeShort(recommendedBedTimeHHmm)}).`;
     recommendations.push(
-      `Your latest night totaled ${formatDuration(lastNight.totalDurationMin)}—${formatDuration(lastNightShortfallMin)} short of your ${formatDuration(targetMin)} target. Aim for bed 30m earlier tonight.`
+      `Your latest rest totaled ${formatDuration(effectiveLastTotal)}—${formatDuration(lastNightShortfallMin)} short of your ${formatDuration(targetMin)} target. ${recoveryPhrase}`
     );
   }
   if (bedtimeDriftMin >= 30 || Math.abs(latestShift) >= 45) {
@@ -644,12 +777,12 @@ export function evaluateSleepHealth(
           ? `latest bedtime shifted ${formatDuration(Math.abs(latestShift))} earlier`
           : `bedtime varied ±${formatDuration(bedtimeDriftMin)} across recent nights`;
     recommendations.push(
-      `Your ${dirPhrase}. Keeping bedtime within ±30m of ${formatTimeShort(learned.hasEnoughData ? learned.learnedBedTimeHHmm : cycle.bedTimeHHmm)} improves deep & REM sleep.`
+      `Your ${dirPhrase}. Keeping bedtime within ±30m of ${formatTimeShort(recommendedBedTimeHHmm)} improves deep & REM sleep.`
     );
   }
   if (avgSleepDebtMin >= 35) {
     recommendations.push(
-      `Your ${recent7.length}-night average (${formatDuration(avgDurationMin)}) leaves ${formatDuration(avgSleepDebtMin)}/day sleep debt. Target ${formatTimeShort(cycle.bedTimeHHmm)} to hit 5 full cycles.`
+      `Your ${recent7.length}-night average (${formatDuration(avgDurationMin)}) leaves ${formatDuration(avgSleepDebtMin)}/day sleep debt. Aim for ${formatTimeShort(recommendedBedTimeHHmm)} tonight (or a 6-cycle 9h catch-up night) while keeping your wake time fixed.`
     );
   }
 
@@ -673,7 +806,10 @@ export function evaluateSleepHealth(
     } else {
       headline = `High bedtime drift (±${formatDuration(bedtimeDriftMin)})`;
     }
-    summary = `Averaging ${formatDuration(avgDurationMin)} across ${recent7.length} ${recent7.length === 1 ? 'night' : 'nights'} · ${targetHitRatePct}% on target.`;
+    summary =
+      recoveryNudgeMin > 0
+        ? `Averaging ${formatDuration(avgDurationMin)} across ${recent7.length} ${recent7.length === 1 ? 'night' : 'nights'} · Tonight's bedtime nudged ${recoveryNudgeMin}m earlier (${formatTimeShort(recommendedBedTimeHHmm)}).`
+        : `Averaging ${formatDuration(avgDurationMin)} across ${recent7.length} ${recent7.length === 1 ? 'night' : 'nights'} · ${targetHitRatePct}% on target.`;
   } else if (avgSleepDebtMin >= 20 || moderateDrift || lastNightShortfallMin >= 30) {
     verdict = 'minor-drift';
     if (lastNightShortfallMin >= 30) {
@@ -685,12 +821,12 @@ export function evaluateSleepHealth(
     } else {
       headline = `Minor bedtime drift (±${formatDuration(bedtimeDriftMin)})`;
     }
-    summary = `Averaging ${formatDuration(avgDurationMin)} · Anchor bedtime around ${formatTimeShort(learned.hasEnoughData ? learned.learnedBedTimeHHmm : cycle.bedTimeHHmm)}.`;
+    summary = `Averaging ${formatDuration(avgDurationMin)} · Anchor bedtime around ${formatTimeShort(recommendedBedTimeHHmm)}.`;
   }
 
   if (recommendations.length === 0) {
     recommendations.push(
-      `Your bedtime rhythm (~${formatTimeShort(learned.learnedBedTimeHHmm)}) aligns within ±${formatDuration(bedtimeDriftMin)} of your ${formatTimeShort(profile.wakeTime)} wake target.`
+      `Your bedtime rhythm (~${formatTimeShort(recommendedBedTimeHHmm)}) aligns within ±${formatDuration(bedtimeDriftMin)} of your ${formatTimeShort(profile.wakeTime)} wake target.`
     );
   }
 
@@ -706,6 +842,8 @@ export function evaluateSleepHealth(
     targetHitRatePct,
     bedtimeDriftDirection,
     latestBedtimeShiftMin: latestShift,
+    recoveryNudgeMin,
+    recommendedBedTimeHHmm,
     recommendations,
   };
 }

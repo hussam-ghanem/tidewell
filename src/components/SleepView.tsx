@@ -83,8 +83,12 @@ export const SleepView: React.FC<{
   const todaySummary = daySummaryMap.get(toDateKey(now)) ?? null;
 
   const cycleOptions = useMemo(
-    () => computeSleepCycleRecommendations(snapshot.profile.wakeTime),
-    [snapshot.profile.wakeTime]
+    () =>
+      computeSleepCycleRecommendations(
+        snapshot.profile.wakeTime,
+        sleepEval.recoveryNudgeMin ?? 0
+      ),
+    [snapshot.profile.wakeTime, sleepEval.recoveryNudgeMin]
   );
 
   const activeSleepMinutes = snapshot.activeSleepStartISO
@@ -217,7 +221,7 @@ export const SleepView: React.FC<{
                     : sleepEval.verdict !== 'on-track' && sleepEval.verdict !== 'insufficient-data'
                       ? sleepEval.headline
                       : todaySummary
-                        ? `Today's rest: ${formatDuration(todaySummary.totalDurationMin)}${todaySummary.sessions.length > 1 ? ` (${todaySummary.sessions.length} sleeps)` : ''}`
+                        ? `Today's rest: ${formatDuration(todaySummary.totalDurationMin)}${todaySummary.sessions.length > 1 ? ` (${todaySummary.sessions.length} sleeps)` : !todaySummary.hasMainSleep ? ' · Day sleep' : ''}`
                         : learnedSleep.hasEnoughData
                           ? `Averaging ${formatDuration(learnedSleep.avgDurationMin)} per night`
                           : 'Ready to track tonight or a nap'}
@@ -226,7 +230,10 @@ export const SleepView: React.FC<{
                   {todaySummary && (sleepEval.lastNightShortfallMin >= 30 || sleepEval.verdict === 'needs-improvement')
                     ? `Today's logged total: ${formatDuration(todaySummary.totalDurationMin)} · `
                     : ''}
-                  Target wake-up: {formatTimeShort(snapshot.profile.wakeTime)} · Stop drinking cutoff at {formatTimeShort(cutoffStatus.cutoffTimeFormatted)}
+                  {sleepEval.recoveryNudgeMin && sleepEval.recoveryNudgeMin > 0
+                    ? `Recovery bedtime: ${formatTimeShort(cutoffStatus.effectiveBedTimeHHmm)} (-${sleepEval.recoveryNudgeMin}m) · `
+                    : `Target wake-up: ${formatTimeShort(snapshot.profile.wakeTime)} · `}
+                  Stop drinking cutoff at {formatTimeShort(cutoffStatus.cutoffTimeFormatted)}
                 </p>
               </div>
             )}
@@ -309,11 +316,26 @@ export const SleepView: React.FC<{
                   className={`rounded-2xl p-4 border transition ${
                     opt.recommended
                       ? 'border-indigo-500 bg-indigo-50/70 dark:bg-indigo-950/40'
-                      : 'border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-800/30'
+                      : opt.isRecovery
+                        ? 'border-emerald-400/70 bg-emerald-50/60 dark:border-emerald-700 dark:bg-emerald-950/25'
+                        : 'border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-800/30'
                   }`}
                 >
-                  <div className="text-[11px] font-semibold text-indigo-600 dark:text-indigo-400">
-                    {opt.cycles} Cycles {opt.recommended ? '· Recommended' : ''}
+                  <div
+                    className={`text-[11px] font-semibold ${
+                      opt.isRecovery && !opt.recommended
+                        ? 'text-emerald-700 dark:text-emerald-400'
+                        : 'text-indigo-600 dark:text-indigo-400'
+                    }`}
+                  >
+                    {opt.cycles} Cycles{' '}
+                    {opt.recommended
+                      ? opt.shiftEarlierMin
+                        ? '· Recovery Target'
+                        : '· Recommended'
+                      : opt.isRecovery
+                        ? '· Recovery Option'
+                        : ''}
                   </div>
                   <div className="mt-1 font-mono-tabular text-2xl font-bold text-slate-900 dark:text-white">
                     {formatTimeShort(opt.bedTimeHHmm)}
@@ -456,7 +478,7 @@ export const SleepView: React.FC<{
                           </span>
                           {isNap ? (
                             <span className="text-[11px] font-semibold text-indigo-600 dark:text-indigo-400">
-                              · Nap
+                              · Day sleep (counts)
                             </span>
                           ) : dayTotalShortfall >= 30 ? (
                             <span className="text-[11px] font-medium text-amber-600 dark:text-amber-400">
@@ -618,7 +640,7 @@ export const SleepView: React.FC<{
               <div className="rounded-xl bg-slate-50 dark:bg-slate-800/50 px-3.5 py-2.5 flex items-center justify-between text-xs">
                 <span className="text-slate-500 dark:text-slate-400">
                   {toDateKey(new Date(forgotPreview.bedTimeISO)) === toDateKey(new Date(forgotPreview.wakeTimeISO))
-                    ? 'Same-day nap / rest'
+                    ? 'Day sleep / Nap (counts toward daily rest)'
                     : 'Overnight sleep'}
                 </span>
                 <span className="font-mono-tabular font-bold text-indigo-600 dark:text-indigo-400">
@@ -807,7 +829,7 @@ export const SleepView: React.FC<{
               <div className="rounded-xl bg-indigo-50/70 dark:bg-indigo-950/40 border border-indigo-200/70 dark:border-indigo-900/60 px-3.5 py-2.5 flex items-center justify-between text-xs">
                 <span className="text-slate-600 dark:text-slate-300">
                   {toDateKey(new Date(manualPreview.bedTimeISO)) === toDateKey(new Date(manualPreview.wakeTimeISO))
-                    ? 'Same-day nap / rest'
+                    ? 'Day sleep / Nap (counts toward daily rest)'
                     : 'Overnight sleep'}
                 </span>
                 <span className="font-mono-tabular font-bold text-indigo-700 dark:text-indigo-300">

@@ -2,7 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   buildOvertimeSeriesRange,
+  computeBedtimeCutoffStatus,
   computeHydrationPace,
+  computeSleepCycleRecommendations,
   computeSleepInterval,
   evaluateSleepHealth,
   isDaytimeNap,
@@ -45,7 +47,7 @@ test('computeSleepInterval handles same-day naps and overnight spans accurately'
   assert.equal(night.durationMin, 450);
 });
 
-test('isDaytimeNap distinguishes midday naps from short overnight sleeps', () => {
+test('isDaytimeNap distinguishes midday/afternoon day sleeps from short overnight sleeps', () => {
   const napInterval = computeSleepInterval('12:00', '13:00', '2026-11-30');
   const napSession: SleepSession = {
     id: 'nap-1',
@@ -54,6 +56,18 @@ test('isDaytimeNap distinguishes midday naps from short overnight sleeps', () =>
     updatedAt: napInterval.wakeTimeISO,
   };
   assert.equal(isDaytimeNap(napSession), true);
+
+  // Longer afternoon catch-up day sleep (5h, no notes) still classifies as day sleep
+  const longDaySleep = computeSleepInterval('12:00', '17:00', '2026-11-30');
+  assert.equal(
+    isDaytimeNap({
+      id: 'day-long',
+      ...longDaySleep,
+      quality: 'rested',
+      updatedAt: longDaySleep.wakeTimeISO,
+    }),
+    true
+  );
 
   const shortNightInterval = computeSleepInterval('02:00', '04:30', '2026-11-30');
   const shortNightSession: SleepSession = {
@@ -148,6 +162,41 @@ test('evaluateSleepHealth detects bedtime drift even when total duration meets t
   const recoveredEval = evaluateSleepHealth(editedSessions, baseProfile);
   assert.equal(recoveredEval.verdict, 'on-track');
   assert.equal(recoveredEval.bedtimeDriftDirection, 'steady');
+});
+
+test('short nights gently nudge recommended bedtime earlier and later day sleep closes the debt', () => {
+  // Two short late nights (12:45 AM -> 7:00 AM = 6h15m, 75m debt/night)
+  const s1 = computeSleepInterval('00:45', '07:00', '2026-11-29');
+  const s2 = computeSleepInterval('00:45', '07:00', '2026-11-30');
+  const shortSessions: SleepSession[] = [
+    {id: 'short-1', ...s1, quality: 'fair', updatedAt: s1.wakeTimeISO},
+    {id: 'short-2', ...s2, quality: 'fair', updatedAt: s2.wakeTimeISO},
+  ];
+
+  const debtEval = evaluateSleepHealth(shortSessions, baseProfile);
+  assert.equal(debtEval.verdict, 'needs-improvement');
+  assert.equal(debtEval.lastNightShortfallMin, 75);
+  assert.ok((debtEval.recoveryNudgeMin ?? 0) >= 20 && (debtEval.recoveryNudgeMin ?? 0) <= 30);
+  // Ideal 5-cycle bedtime for 07:00 is 23:16; with recovery nudge it pulls earlier (~22:51), not late to 00:45
+  assert.equal(debtEval.recommendedBedTimeHHmm, '22:51');
+
+  const cycles = computeSleepCycleRecommendations('07:00', debtEval.recoveryNudgeMin);
+  assert.equal(cycles[0].isRecovery, true); // 6 Cycles promoted as Catch-Up option
+  assert.equal(cycles[1].bedTimeHHmm, '22:51');
+
+  const cutoff = computeBedtimeCutoffStatus(baseProfile, shortSessions, new Date(2026, 10, 30, 15, 0, 0));
+  assert.equal(cutoff.effectiveBedTimeHHmm, '22:51');
+  assert.equal(cutoff.cutoffTimeFormatted, '21:51');
+
+  // Logging a 2h day sleep on Dec 1 closes recent debt & restores normal bedtime anchor
+  const dayCatchUp = computeSleepInterval('13:00', '15:00', '2026-12-01');
+  const withDaySleep: SleepSession[] = [
+    ...shortSessions,
+    {id: 'day-1', ...dayCatchUp, quality: 'rested', updatedAt: dayCatchUp.wakeTimeISO},
+  ];
+  const afterDayEval = evaluateSleepHealth(withDaySleep, baseProfile);
+  assert.equal(afterDayEval.lastNightShortfallMin, 0);
+  assert.ok(afterDayEval.avgDurationMin > debtEval.avgDurationMin);
 });
 
 test('morning rehydration window closes immediately after logging a drink past wake time', () => {
