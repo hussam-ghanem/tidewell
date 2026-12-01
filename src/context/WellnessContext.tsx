@@ -23,8 +23,10 @@ import {
   computeHydrationPace,
   computeHydrationStreak,
   computeSimpleWorkoutBoostMl,
+  computeSleepInterval,
   computeWorkoutConsistency,
   evaluateSleepHealth,
+  formatTimeShort,
   learnSleepSchedule,
   mlToDisplay,
   toDateKey,
@@ -42,6 +44,9 @@ import {
 import {playReminderSound, sendBrowserNotification} from '../utils/notifications';
 import {
   drainPendingWidgetLogsFromNative,
+  getNativeAndroidLocation,
+  isNativeAndroidApp,
+  scheduleNativeReminders,
   syncWidgetStateToNative,
 } from '../utils/nativeWidgetBridge';
 
@@ -95,7 +100,13 @@ interface WellnessContextValue {
   startSleepTimer: () => void;
   cancelSleepTimer: () => void;
   finishSleepTimer: (quality: SleepQuality, notes?: string) => void;
-  quickLogLastNightSleep: (bedHHmm: string, wakeHHmm: string, quality?: SleepQuality, wakeDateKey?: string) => void;
+  quickLogLastNightSleep: (
+    bedHHmm: string,
+    wakeHHmm: string,
+    quality?: SleepQuality,
+    wakeDateKey?: string,
+    notes?: string
+  ) => void;
   saveSleepSession: (session: Omit<SleepSession, 'id' | 'updatedAt'> & {id?: string}) => void;
   deleteSleepSession: (id: string) => void;
   quickMarkWorkedOutToday: (category?: WorkoutCategory, durationMin?: number, notes?: string) => void;
@@ -288,12 +299,43 @@ export const WellnessProvider: React.FC<{children: React.ReactNode}> = ({childre
   );
 
   const detectGpsWeather = useCallback(async () => {
-    if (!('geolocation' in navigator)) {
-      setWeatherError('GPS is not supported on this browser; search your city instead.');
-      return;
-    }
     setWeatherLoading(true);
     setWeatherError(null);
+
+    if (isNativeAndroidApp()) {
+      try {
+        const coords = await getNativeAndroidLocation();
+        if (coords) {
+          const place = await reverseLookupLocationName(coords.latitude, coords.longitude);
+          await setLocationAndFetchWeather({
+            name: place.name,
+            country: place.country,
+            admin1: place.admin1,
+            latitude: coords.latitude,
+            longitude: coords.longitude,
+          });
+          return;
+        }
+      } catch (err) {
+        const msg =
+          err instanceof Error && err.message
+            ? err.message
+            : 'Turn on Location (GPS) in phone settings or search your city.';
+        setWeatherLoading(false);
+        setWeatherError(msg);
+        showToast(msg);
+        return;
+      }
+    }
+
+    if (!('geolocation' in navigator)) {
+      const msg = 'GPS is not supported here; search your city instead.';
+      setWeatherLoading(false);
+      setWeatherError(msg);
+      showToast(msg);
+      return;
+    }
+
     navigator.geolocation.getCurrentPosition(
       async (pos) => {
         try {
@@ -307,17 +349,24 @@ export const WellnessProvider: React.FC<{children: React.ReactNode}> = ({childre
             longitude,
           });
         } catch {
-          setWeatherError('Could not fetch local weather after GPS lock.');
+          const msg = 'Could not fetch local weather after GPS lock.';
+          setWeatherError(msg);
           setWeatherLoading(false);
+          showToast(msg);
         }
       },
-      () => {
+      (err) => {
         setWeatherLoading(false);
-        setWeatherError('Location permission declined. Search your city or country below.');
+        const msg =
+          err.code === 1
+            ? 'Location permission declined. Allow location or search your city.'
+            : 'GPS timed out. Make sure Location is on or search your city.';
+        setWeatherError(msg);
+        showToast(msg);
       },
-      {enableHighAccuracy: false, timeout: 10_000}
+      {enableHighAccuracy: false, timeout: 15_000, maximumAge: 300_000}
     );
-  }, [setLocationAndFetchWeather]);
+  }, [setLocationAndFetchWeather, showToast]);
 
   const todayLogs = useMemo(
     () =>
@@ -402,8 +451,25 @@ export const WellnessProvider: React.FC<{children: React.ReactNode}> = ({childre
           volumeMl: c.volumeMl,
           drinkTypeId: drink.id,
           drinkName: drink.name,
+          iconKey: c.iconKey ?? drink.iconKey,
+          colorHex: c.colorHex ?? drink.colorHex,
         };
       });
+
+    const defaultDrink = defaultCup
+      ? snapshot.drinks.find((d) => d.id === defaultCup.drinkTypeId) ?? snapshot.drinks[0]
+      : snapshot.drinks[0];
+    const defaultCupPayload = defaultCup
+      ? {
+          id: defaultCup.id,
+          label: defaultCup.label,
+          volumeMl: defaultCup.volumeMl,
+          drinkTypeId: defaultDrink.id,
+          drinkName: defaultDrink.name,
+          iconKey: defaultCup.iconKey ?? defaultDrink.iconKey,
+          colorHex: defaultCup.colorHex ?? defaultDrink.colorHex,
+        }
+      : pinnedCups[0];
 
     const lastDrink = lastHydrationLog
       ? snapshot.drinks.find((d) => d.id === lastHydrationLog.drinkTypeId)
@@ -417,8 +483,9 @@ export const WellnessProvider: React.FC<{children: React.ReactNode}> = ({childre
       lastLogMs: lastHydrationLog ? new Date(lastHydrationLog.timestamp).getTime() : 0,
       lastLogDrinkName: lastDrink?.name ?? 'Drink',
       cutoffActive: showCutoffAlert,
-      cutoffTimeLabel: cutoffStatus.cutoffTimeFormatted,
+      cutoffTimeLabel: formatTimeShort(cutoffStatus.cutoffTimeFormatted),
       pinnedCupsJson: JSON.stringify(pinnedCups),
+      defaultCupJson: defaultCupPayload ? JSON.stringify(defaultCupPayload) : undefined,
     });
   }, [
     todayKey,
@@ -430,6 +497,7 @@ export const WellnessProvider: React.FC<{children: React.ReactNode}> = ({childre
     cutoffStatus.cutoffTimeFormatted,
     snapshot.cups,
     snapshot.drinks,
+    defaultCup,
   ]);
 
   const isReminderPaused =
@@ -573,6 +641,50 @@ export const WellnessProvider: React.FC<{children: React.ReactNode}> = ({childre
     pace.statusLabel,
     snapshot.profile.volumeUnit,
     showToast,
+  ]);
+
+  // Sync native Android AlarmManager schedules for background reminders & bedtime cutoff outside the app
+  useEffect(() => {
+    const r = snapshot.reminders;
+    const [cutH, cutM] = cutoffStatus.cutoffTimeFormatted.split(':').map((n) => parseInt(n, 10));
+    const [wakeH, wakeM] = snapshot.profile.wakeTime.split(':').map((n) => parseInt(n, 10));
+    const [bedH, bedM] = cutoffStatus.effectiveBedTimeHHmm.split(':').map((n) => parseInt(n, 10));
+
+    const lastActivityMs = Math.max(
+      lastHydrationLog ? new Date(lastHydrationLog.timestamp).getTime() : 0,
+      r.lastReminderSentAt ? new Date(r.lastReminderSentAt).getTime() : 0
+    );
+    const baseMs = lastActivityMs > 0 ? lastActivityMs : Date.now();
+    const nextDueMs = baseMs + effectiveIntervalMin * 60_000;
+
+    void scheduleNativeReminders({
+      pushEnabled: Boolean(r.browserNotificationsEnabled),
+      remindersEnabled: Boolean(r.enabled),
+      cutoffEnabled: Boolean(r.cutoffAlertEnabled),
+      intervalMin: effectiveIntervalMin,
+      respectSleepHours: Boolean(r.respectSleepHours),
+      soundEnabled: Boolean(r.soundEnabled),
+      pausedUntilMs: r.pausedUntilISO ? new Date(r.pausedUntilISO).getTime() : 0,
+      nextReminderDueMs: nextDueMs,
+      cutoffHour: Number.isFinite(cutH) ? cutH : 22,
+      cutoffMin: Number.isFinite(cutM) ? cutM : 0,
+      cutoffBeforeBedMin: snapshot.profile.preSleepCutoffMin,
+      cutoffTimeLabel: formatTimeShort(cutoffStatus.cutoffTimeFormatted),
+      wakeHour: Number.isFinite(wakeH) ? wakeH : 7,
+      wakeMin: Number.isFinite(wakeM) ? wakeM : 0,
+      bedHour: Number.isFinite(bedH) ? bedH : 23,
+      bedMin: Number.isFinite(bedM) ? bedM : 0,
+    });
+  }, [
+    snapshot.reminders,
+    snapshot.profile.wakeTime,
+    snapshot.profile.preSleepCutoffMin,
+    cutoffStatus.cutoffTimeFormatted,
+    cutoffStatus.effectiveBedTimeHHmm,
+    effectiveIntervalMin,
+    lastHydrationLog,
+    todayIntakeMl,
+    totalGoalMl,
   ]);
 
   const sleepEval = useMemo(
@@ -770,7 +882,7 @@ export const WellnessProvider: React.FC<{children: React.ReactNode}> = ({childre
       if (!snapshot.activeSleepStartISO) return;
       const wakeDate = new Date();
       const bedDate = new Date(snapshot.activeSleepStartISO);
-      const durationMin = Math.max(15, Math.round((wakeDate.getTime() - bedDate.getTime()) / 60_000));
+      const durationMin = Math.max(1, Math.round((wakeDate.getTime() - bedDate.getTime()) / 60_000));
       const ts = wakeDate.toISOString();
       const newSession: SleepSession = {
         id: `s-${Date.now()}`,
@@ -794,27 +906,24 @@ export const WellnessProvider: React.FC<{children: React.ReactNode}> = ({childre
   );
 
   const quickLogLastNightSleep = useCallback(
-    (bedHHmm: string, wakeHHmm: string, quality: SleepQuality = 'rested', wakeDateKey?: string) => {
-      const wakeDate = wakeDateKey ? new Date(`${wakeDateKey}T00:00:00`) : new Date();
-      const [wh, wm] = wakeHHmm.split(':').map(Number);
-      wakeDate.setHours(wh, wm, 0, 0);
-
-      const bedDate = new Date(wakeDate);
-      const [bh, bm] = bedHHmm.split(':').map(Number);
-      bedDate.setHours(bh, bm, 0, 0);
-      if (bedDate.getTime() >= wakeDate.getTime()) {
-        bedDate.setDate(bedDate.getDate() - 1);
-      }
-
-      const durationMin = Math.max(15, Math.round((wakeDate.getTime() - bedDate.getTime()) / 60_000));
+    (
+      bedHHmm: string,
+      wakeHHmm: string,
+      quality: SleepQuality = 'rested',
+      wakeDateKey?: string,
+      notes?: string
+    ) => {
+      const targetKey = wakeDateKey || toDateKey();
+      const interval = computeSleepInterval(bedHHmm, wakeHHmm, targetKey);
       const ts = new Date().toISOString();
       const session: SleepSession = {
         id: `s-${Date.now()}`,
-        dateKey: toDateKey(wakeDate),
-        bedTimeISO: bedDate.toISOString(),
-        wakeTimeISO: wakeDate.toISOString(),
-        durationMin,
+        dateKey: interval.dateKey,
+        bedTimeISO: interval.bedTimeISO,
+        wakeTimeISO: interval.wakeTimeISO,
+        durationMin: interval.durationMin,
         quality,
+        notes: notes?.trim() || undefined,
         updatedAt: ts,
       };
       setSnapshot((prev) => ({

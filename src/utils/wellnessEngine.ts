@@ -59,11 +59,11 @@ export function formatTimeShort(isoOrHHmm: string): string {
     const [hh, mm] = isoOrHHmm.split(':').map(Number);
     const d = new Date();
     d.setHours(hh, mm, 0, 0);
-    return d.toLocaleTimeString([], {hour: 'numeric', minute: '2-digit'});
+    return d.toLocaleTimeString([], {hour: 'numeric', minute: '2-digit', hour12: true});
   }
   const d = new Date(isoOrHHmm);
   if (Number.isNaN(d.getTime())) return isoOrHHmm;
-  return d.toLocaleTimeString([], {hour: 'numeric', minute: '2-digit'});
+  return d.toLocaleTimeString([], {hour: 'numeric', minute: '2-digit', hour12: true});
 }
 
 export function formatTimeAgo(iso: string, now: Date = new Date()): string {
@@ -215,40 +215,137 @@ function timeMinutesRelativeToMidnight(iso: string, centerHour = 23): number {
   return mins;
 }
 
+export interface SleepDaySummary {
+  dateKey: string;
+  sessions: SleepSession[];
+  totalDurationMin: number;
+  mainSession: SleepSession;
+  hasMainSleep: boolean;
+  napCount: number;
+  latestWakeISO: string;
+}
+
+export function computeSleepInterval(
+  bedHHmm: string,
+  wakeHHmm: string,
+  wakeDateKey: string
+): {bedTimeISO: string; wakeTimeISO: string; durationMin: number; dateKey: string} {
+  const [wh, wm] = wakeHHmm.split(':').map((n) => parseInt(n, 10) || 0);
+  const [bh, bm] = bedHHmm.split(':').map((n) => parseInt(n, 10) || 0);
+
+  const wakeDate = new Date(`${wakeDateKey}T00:00:00`);
+  wakeDate.setHours(wh, wm, 0, 0);
+
+  const bedDate = new Date(`${wakeDateKey}T00:00:00`);
+  bedDate.setHours(bh, bm, 0, 0);
+  if (bedDate.getTime() >= wakeDate.getTime()) {
+    bedDate.setDate(bedDate.getDate() - 1);
+  }
+
+  const durationMin = Math.max(1, Math.round((wakeDate.getTime() - bedDate.getTime()) / 60_000));
+  return {
+    dateKey: toDateKey(wakeDate),
+    bedTimeISO: bedDate.toISOString(),
+    wakeTimeISO: wakeDate.toISOString(),
+    durationMin,
+  };
+}
+
+/**
+ * Classifies shorter same-day daytime sleep periods as naps so they add to
+ * daily total sleep without distorting overnight bedtime/wake-up learning.
+ */
+export function isDaytimeNap(session: SleepSession): boolean {
+  const b = new Date(session.bedTimeISO);
+  const w = new Date(session.wakeTimeISO);
+  const dur =
+    session.durationMin > 0
+      ? session.durationMin
+      : Math.max(0, Math.round((w.getTime() - b.getTime()) / 60_000));
+
+  if (dur <= 0 || dur > 240) return false;
+  if (session.notes?.toLowerCase().includes('nap')) return true;
+
+  const sameDay = toDateKey(b) === toDateKey(w);
+  if (!sameDay) return false;
+
+  const bedHour = b.getHours();
+  const wakeHour = w.getHours();
+  return bedHour >= 8 && bedHour <= 20 && wakeHour >= 9 && wakeHour <= 22;
+}
+
+export function summarizeSleepByDay(sessions: SleepSession[]): SleepDaySummary[] {
+  const byDay = new Map<string, SleepSession[]>();
+  for (const s of sessions) {
+    if (s.deletedAt || s.durationMin <= 0) continue;
+    const arr = byDay.get(s.dateKey) ?? [];
+    arr.push(s);
+    byDay.set(s.dateKey, arr);
+  }
+
+  const summaries: SleepDaySummary[] = [];
+  for (const [dateKey, daySessions] of byDay.entries()) {
+    const ordered = [...daySessions].sort(
+      (a, b) => new Date(b.wakeTimeISO).getTime() - new Date(a.wakeTimeISO).getTime()
+    );
+    const nonNaps = ordered.filter((s) => !isDaytimeNap(s));
+    const hasMainSleep = nonNaps.length > 0;
+    const candidates = hasMainSleep ? nonNaps : ordered;
+    const mainSession = candidates.reduce((best, cur) =>
+      cur.durationMin > best.durationMin ? cur : best
+    );
+    const totalDurationMin = ordered.reduce((sum, s) => sum + s.durationMin, 0);
+    const napCount = ordered.length - nonNaps.length;
+
+    summaries.push({
+      dateKey,
+      sessions: ordered,
+      totalDurationMin,
+      mainSession,
+      hasMainSleep,
+      napCount,
+      latestWakeISO: ordered[0].wakeTimeISO,
+    });
+  }
+
+  return summaries.sort((a, b) => b.dateKey.localeCompare(a.dateKey));
+}
+
 /**
  * Automatically learns approximate bedtime, wake-up time, and realistic sleep target
- * from the user's actual logged nights.
+ * from the user's actual logged nights (excluding standalone daytime naps from bedtime math).
  */
 export function learnSleepSchedule(
   sessions: SleepSession[],
   profile: UserProfile
 ): LearnedSleepSchedule {
-  const active = sessions
-    .filter((s) => !s.deletedAt && s.durationMin > 0)
-    .sort((a, b) => b.dateKey.localeCompare(a.dateKey));
-
-  const recent = active.slice(0, 14);
+  const daySummaries = summarizeSleepByDay(sessions);
+  const mainDays = daySummaries.filter((d) => d.hasMainSleep).slice(0, 14);
   const cycleRec = computeSleepCycleRecommendations(profile.wakeTime)[1]; // 5-cycle optimal
 
-  if (recent.length < 2) {
+  if (mainDays.length < 2) {
     return {
       hasEnoughData: false,
-      nightsCount: recent.length,
+      nightsCount: mainDays.length,
       learnedBedTimeHHmm: cycleRec.bedTimeHHmm,
       learnedWakeTimeHHmm: profile.wakeTime,
-      avgDurationMin: recent[0]?.durationMin ?? 450,
+      avgDurationMin: mainDays[0]?.totalDurationMin ?? daySummaries[0]?.totalDurationMin ?? 450,
       recommendedTargetMin: 450, // 7h 30m science-backed default
     };
   }
 
   const avgBedMins =
-    recent.reduce((sum, s) => sum + timeMinutesRelativeToMidnight(s.bedTimeISO, 23), 0) /
-    recent.length;
+    mainDays.reduce(
+      (sum, d) => sum + timeMinutesRelativeToMidnight(d.mainSession.bedTimeISO, 23),
+      0
+    ) / mainDays.length;
   const avgWakeMins =
-    recent.reduce((sum, s) => sum + timeMinutesRelativeToMidnight(s.wakeTimeISO, 7), 0) /
-    recent.length;
+    mainDays.reduce(
+      (sum, d) => sum + timeMinutesRelativeToMidnight(d.mainSession.wakeTimeISO, 7),
+      0
+    ) / mainDays.length;
   const avgDurationMin = Math.round(
-    recent.reduce((sum, s) => sum + s.durationMin, 0) / recent.length
+    mainDays.reduce((sum, d) => sum + d.totalDurationMin, 0) / mainDays.length
   );
 
   // If user's natural healthy sleep is around 7-8.5h, use at least 7.5h (450m) as baseline health target
@@ -256,7 +353,7 @@ export function learnSleepSchedule(
 
   return {
     hasEnoughData: true,
-    nightsCount: recent.length,
+    nightsCount: mainDays.length,
     learnedBedTimeHHmm: minutesToHHmm(avgBedMins),
     learnedWakeTimeHHmm: minutesToHHmm(avgWakeMins),
     avgDurationMin,
@@ -286,7 +383,7 @@ export function computeBedtimeCutoffStatus(
     : computeSleepCycleRecommendations(profile.wakeTime)[1].bedTimeHHmm;
 
   const nowMs = now.getTime();
-  const cutoffMin = Math.max(0, profile.preSleepCutoffMin || 60);
+  const cutoffMin = Math.max(0, profile.preSleepCutoffMin ?? 60);
 
   // Evaluate sleep cycle ending today, tomorrow, and day+2 to handle past-midnight bedtimes cleanly
   const cycles = [
@@ -402,15 +499,11 @@ export function evaluateSleepHealth(
   sessions: SleepSession[],
   profile: UserProfile
 ): SleepEvaluation {
-  const active = sessions
-    .filter((s) => !s.deletedAt && s.durationMin > 0)
-    .sort((a, b) => b.dateKey.localeCompare(a.dateKey));
-
+  const daySummaries = summarizeSleepByDay(sessions);
   const learned = learnSleepSchedule(sessions, profile);
-  const recent7 = active.slice(0, 7);
+  const cycle = computeSleepCycleRecommendations(profile.wakeTime)[1];
 
-  if (recent7.length === 0) {
-    const cycle = computeSleepCycleRecommendations(profile.wakeTime)[1];
+  if (daySummaries.length === 0) {
     return {
       verdict: 'insufficient-data',
       headline: 'Log your first couple of nights so Tidewell can learn your rhythm',
@@ -422,25 +515,46 @@ export function evaluateSleepHealth(
       wakeSpreadMin: 0,
       targetHitRatePct: 0,
       recommendations: [
-        'Tap "Going to Sleep" when you head to bed, or quick-log last night if you forgot.',
+        'Tap "I\'m Going to Sleep" when you head to bed, or log past sleep and daytime naps anytime.',
         `Stop drinking large amounts ${profile.preSleepCutoffMin}m before bedtime.`,
       ],
     };
   }
 
+  const mainDays = daySummaries.filter((d) => d.hasMainSleep);
+  if (mainDays.length === 0) {
+    const latestNapDay = daySummaries[0];
+    return {
+      verdict: 'insufficient-data',
+      headline: `${formatDuration(latestNapDay.totalDurationMin)} nap logged — add night sleep to learn your rhythm`,
+      summary: `Daytime naps add toward your 24h rest total, while overnight sleep sets your ${formatTimeShort(cycle.bedTimeHHmm)} → ${formatTimeShort(profile.wakeTime)} schedule.`,
+      lastNightShortfallMin: 0,
+      avgDurationMin: latestNapDay.totalDurationMin,
+      avgSleepDebtMin: 0,
+      bedtimeSpreadMin: 0,
+      wakeSpreadMin: 0,
+      targetHitRatePct: 0,
+      recommendations: [
+        'Log at least 2 overnight nights so Tidewell can track sleep debt and bedtime consistency.',
+        `Keep daytime naps brief (20–90 min) so evening sleep drive stays strong.`,
+      ],
+    };
+  }
+
+  const recent7 = mainDays.slice(0, 7);
   const targetMin = learned.recommendedTargetMin;
   const lastNight = recent7[0];
-  const lastNightShortfallMin = Math.max(0, targetMin - lastNight.durationMin);
+  const lastNightShortfallMin = Math.max(0, targetMin - lastNight.totalDurationMin);
 
   const avgDurationMin = Math.round(
-    recent7.reduce((sum, s) => sum + s.durationMin, 0) / recent7.length
+    recent7.reduce((sum, d) => sum + d.totalDurationMin, 0) / recent7.length
   );
   const avgSleepDebtMin = targetMin - avgDurationMin;
-  const hitCount = recent7.filter((s) => s.durationMin >= targetMin - 20).length;
+  const hitCount = recent7.filter((d) => d.totalDurationMin >= targetMin - 20).length;
   const targetHitRatePct = Math.round((hitCount / recent7.length) * 100);
 
-  const bedMins = recent7.map((s) => timeMinutesRelativeToMidnight(s.bedTimeISO, 23));
-  const wakeMins = recent7.map((s) => timeMinutesRelativeToMidnight(s.wakeTimeISO, 7));
+  const bedMins = recent7.map((d) => timeMinutesRelativeToMidnight(d.mainSession.bedTimeISO, 23));
+  const wakeMins = recent7.map((d) => timeMinutesRelativeToMidnight(d.mainSession.wakeTimeISO, 7));
 
   const bedtimeSpreadMin = bedMins.length > 1 ? Math.max(...bedMins) - Math.min(...bedMins) : 0;
   const wakeSpreadMin = wakeMins.length > 1 ? Math.max(...wakeMins) - Math.min(...wakeMins) : 0;
@@ -448,13 +562,12 @@ export function evaluateSleepHealth(
   const recommendations: string[] = [];
   if (lastNightShortfallMin >= 30) {
     recommendations.push(
-      `Last night you slept ${formatDuration(lastNightShortfallMin)} less than your ${formatDuration(targetMin)} target—consider winding down 30m earlier tonight.`
+      `Your latest night totaled ${formatDuration(lastNight.totalDurationMin)}, which is ${formatDuration(lastNightShortfallMin)} less than your ${formatDuration(targetMin)} target—consider winding down 30m earlier tonight.`
     );
   }
   if (avgSleepDebtMin >= 35) {
-    const suggestedBed = computeSleepCycleRecommendations(profile.wakeTime)[1].bedTimeHHmm;
     recommendations.push(
-      `Your 7-day average (${formatDuration(avgDurationMin)}) leaves ${formatDuration(avgSleepDebtMin)}/night debt. Aiming for ${formatTimeShort(suggestedBed)} restores 5 full cycles.`
+      `Your ${recent7.length}-day average (${formatDuration(avgDurationMin)}) leaves ${formatDuration(avgSleepDebtMin)}/day debt. Aiming for ${formatTimeShort(cycle.bedTimeHHmm)} restores 5 full cycles.`
     );
   }
   if (bedtimeSpreadMin > 75) {
@@ -473,7 +586,7 @@ export function evaluateSleepHealth(
       lastNightShortfallMin >= 45
         ? `You slept ${formatDuration(lastNightShortfallMin)} less than usual`
         : 'Needs improvement — sleep debt or irregular schedule';
-    summary = `Averaging ${formatDuration(avgDurationMin)} across ${recent7.length} nights (${targetHitRatePct}% on target).`;
+    summary = `Averaging ${formatDuration(avgDurationMin)} across ${recent7.length} ${recent7.length === 1 ? 'night' : 'nights'} (${targetHitRatePct}% on target).`;
   } else if (avgSleepDebtMin >= 20 || bedtimeSpreadMin >= 55 || lastNightShortfallMin >= 30) {
     verdict = 'minor-drift';
     headline =
@@ -656,10 +769,9 @@ export function buildOvertimeSeriesRange(
     workoutsByDay.set(w.dateKey, arr);
   }
 
-  const sleepByDay = new Map<string, SleepSession>();
-  for (const s of sleepSessions) {
-    if (s.deletedAt) continue;
-    if (!sleepByDay.has(s.dateKey)) sleepByDay.set(s.dateKey, s);
+  const sleepDaysByKey = new Map<string, SleepDaySummary>();
+  for (const summary of summarizeSleepByDay(sleepSessions)) {
+    sleepDaysByKey.set(summary.dateKey, summary);
   }
 
   const points: OvertimeDayPoint[] = [];
@@ -669,22 +781,23 @@ export function buildOvertimeSeriesRange(
     const d = addDays(effectiveStart, i);
     const key = toDateKey(d);
     const dayWorkouts = workoutsByDay.get(key) ?? [];
-    const daySleep = sleepByDay.get(key);
+    const daySleepSummary = sleepDaysByKey.get(key);
     const volumeMl = logsByDay.get(key) ?? 0;
     const {totalGoalMl} = computeDailyGoalMl(profile, dayWorkouts, weatherCache);
 
     let sleepBedOffsetMin: number | null = null;
     let sleepWakeOffsetMin: number | null = null;
-    if (daySleep) {
-      const b = new Date(daySleep.bedTimeISO);
-      const w = new Date(daySleep.wakeTimeISO);
+    if (daySleepSummary && daySleepSummary.hasMainSleep) {
+      const mainSleep = daySleepSummary.mainSession;
+      const b = new Date(mainSleep.bedTimeISO);
+      const w = new Date(mainSleep.wakeTimeISO);
 
       // Axis runs from 20:00 (0m) to 12:00 next day (960m)
       let wMin = w.getHours() * 60 + w.getMinutes();
       if (wMin < 20 * 60) wMin += 24 * 60;
       const wakeRel = Math.min(960, Math.max(45, wMin - 20 * 60));
 
-      const rawDur = Math.max(30, daySleep.durationMin || Math.round((w.getTime() - b.getTime()) / 60_000));
+      const rawDur = Math.max(30, mainSleep.durationMin || Math.round((w.getTime() - b.getTime()) / 60_000));
       const bedRel = Math.max(0, wakeRel - rawDur);
 
       sleepBedOffsetMin = bedRel;
@@ -701,7 +814,7 @@ export function buildOvertimeSeriesRange(
       label,
       volumeMl,
       goalMl: totalGoalMl,
-      sleepDurationMin: daySleep?.durationMin ?? 0,
+      sleepDurationMin: daySleepSummary?.totalDurationMin ?? 0,
       sleepBedOffsetMin,
       sleepWakeOffsetMin,
       sleepGoalMin: learned.recommendedTargetMin,

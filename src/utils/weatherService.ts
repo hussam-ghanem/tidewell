@@ -47,6 +47,29 @@ export async function reverseLookupLocationName(
   lon: number
 ): Promise<{name: string; country: string; admin1?: string}> {
   try {
+    const url = `https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=${lat}&longitude=${lon}&localityLanguage=en`;
+    const res = await fetch(url);
+    if (res.ok) {
+      const data = (await res.json()) as {
+        city?: string;
+        locality?: string;
+        principalSubdivision?: string;
+        countryName?: string;
+      };
+      const name = data.city || data.locality || data.principalSubdivision;
+      if (name) {
+        return {
+          name,
+          country: data.countryName || '',
+          admin1: data.principalSubdivision,
+        };
+      }
+    }
+  } catch {
+    // Try Nominatim fallback below
+  }
+
+  try {
     const url = `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${lat}&lon=${lon}`;
     const res = await fetch(url, {headers: {'Accept-Language': 'en'}});
     if (res.ok) {

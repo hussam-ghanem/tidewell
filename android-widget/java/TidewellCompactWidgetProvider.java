@@ -21,6 +21,18 @@ public class TidewellCompactWidgetProvider extends AppWidgetProvider {
             R.id.btn_compact_2,
             R.id.btn_compact_3
     };
+    private static final int[] IMG_IDS = {
+            R.id.img_compact_0,
+            R.id.img_compact_1,
+            R.id.img_compact_2,
+            R.id.img_compact_3
+    };
+    private static final int[] VOL_IDS = {
+            R.id.txt_compact_vol_0,
+            R.id.txt_compact_vol_1,
+            R.id.txt_compact_vol_2,
+            R.id.txt_compact_vol_3
+    };
 
     @Override
     public void onUpdate(Context context, AppWidgetManager appWidgetManager, int[] appWidgetIds) {
@@ -37,6 +49,7 @@ public class TidewellCompactWidgetProvider extends AppWidgetProvider {
             TidewellWidgetStore.recordCupTap(context, cupIndex);
             updateAll(context);
             TidewellWidgetProvider.updateAll(context);
+            TidewellCircleWidgetProvider.updateAll(context);
         }
     }
 
@@ -63,12 +76,15 @@ public class TidewellCompactWidgetProvider extends AppWidgetProvider {
         String title = state.percent + "% · " + TidewellWidgetStore.formatVolume(state.intakeMl, state.unit, true);
         views.setTextViewText(R.id.txt_compact_progress, title);
 
-        String status = state.cutoffActive
-                ? "Cutoff (" + state.cutoffTimeLabel + ")"
-                : (state.lastLogMs > 0L
-                        ? "Last: " + TidewellWidgetStore.formatTimeAgo(state.lastLogMs)
-                        : "Tap to log");
-        views.setTextViewText(R.id.txt_compact_status, status);
+        int accentColor = state.cutoffActive ? 0xFF4F46E5 : 0xFF0284C7;
+        views.setInt(R.id.img_compact_droplet, "setColorFilter", accentColor);
+
+        String lastPart = state.lastLogMs > 0L
+                ? "Last: " + TidewellWidgetStore.formatTimeAgo(state.lastLogMs)
+                : "Last: None";
+        String cutoffPart = (state.cutoffActive ? "Cutoff ON " : "Cutoff ") + state.cutoffTimeLabel;
+        views.setTextViewText(R.id.txt_compact_status, lastPart + " · " + cutoffPart);
+        views.setTextColor(R.id.txt_compact_status, state.cutoffActive ? 0xFF4338CA : 0xFF475569);
 
         Intent openAppIntent = new Intent(context, MainActivity.class);
         openAppIntent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
@@ -79,8 +95,10 @@ public class TidewellCompactWidgetProvider extends AppWidgetProvider {
             if (i < state.cups.length) {
                 TidewellWidgetStore.CupItem cup = state.cups[i];
                 views.setViewVisibility(BUTTON_IDS[i], View.VISIBLE);
+                views.setImageViewResource(IMG_IDS[i], TidewellWidgetStore.drawableResForIcon(cup.iconKey));
+                views.setInt(IMG_IDS[i], "setColorFilter", 0xFFFFFFFF);
                 views.setTextViewText(
-                        BUTTON_IDS[i],
+                        VOL_IDS[i],
                         "+" + TidewellWidgetStore.formatVolume(cup.volumeMl, state.unit, false)
                 );
 

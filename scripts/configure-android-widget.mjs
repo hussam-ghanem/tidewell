@@ -60,9 +60,40 @@ public class MainActivity extends BridgeActivity {
 `;
 fs.writeFileSync(mainActivityPath, mainActivityContent, 'utf8');
 
-// Register both home-screen widget providers in AndroidManifest.xml
+// Inject Android permissions, widget providers, and background notification receiver in AndroidManifest.xml
 const manifestPath = path.join(androidMain, 'AndroidManifest.xml');
 let manifest = fs.readFileSync(manifestPath, 'utf8');
+
+const requiredPermissions = [
+  'android.permission.ACCESS_COARSE_LOCATION',
+  'android.permission.ACCESS_FINE_LOCATION',
+  'android.permission.POST_NOTIFICATIONS',
+  'android.permission.VIBRATE',
+  'android.permission.RECEIVE_BOOT_COMPLETED',
+  'android.permission.WAKE_LOCK',
+];
+
+const missingPerms = requiredPermissions.filter((perm) => !manifest.includes(perm));
+if (missingPerms.length > 0) {
+  const permsBlock = missingPerms
+    .map((perm) => `    <uses-permission android:name="${perm}" />`)
+    .join('\n');
+  manifest = manifest.replace('<application', `${permsBlock}\n\n    <application`);
+}
+
+const circleReceiverXml = `
+        <receiver
+            android:name=".TidewellCircleWidgetProvider"
+            android:exported="true"
+            android:label="Tidewell Circle (2x2)">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/tidewell_circle_widget_info" />
+        </receiver>
+`;
 
 const receiversBlock = `
         <receiver
@@ -88,11 +119,31 @@ const receiversBlock = `
                 android:name="android.appwidget.provider"
                 android:resource="@xml/tidewell_compact_widget_info" />
         </receiver>
+${circleReceiverXml}
+        <receiver
+            android:name=".TidewellNotificationReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
 `;
 
 if (!manifest.includes('TidewellWidgetProvider')) {
   manifest = manifest.replace('</application>', `${receiversBlock}\n    </application>`);
-  fs.writeFileSync(manifestPath, manifest, 'utf8');
+} else {
+  if (!manifest.includes('TidewellCircleWidgetProvider')) {
+    manifest = manifest.replace('</application>', `${circleReceiverXml}\n    </application>`);
+  }
+  if (!manifest.includes('TidewellNotificationReceiver')) {
+    manifest = manifest.replace(
+      '</application>',
+      `\n        <receiver\n            android:name=".TidewellNotificationReceiver"\n            android:exported="false">\n            <intent-filter>\n                <action android:name="android.intent.action.BOOT_COMPLETED" />\n                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />\n            </intent-filter>\n        </receiver>\n    </application>`
+    );
+  }
 }
 
-console.log('Configured Tidewell native Android widgets and Capacitor plugin successfully.');
+fs.writeFileSync(manifestPath, manifest, 'utf8');
+
+console.log('Configured Tidewell native Android widgets, background alarms, permissions, and Capacitor plugin successfully.');

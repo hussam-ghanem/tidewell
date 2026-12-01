@@ -1,0 +1,237 @@
+package com.tidewell.app;
+
+import android.app.AlarmManager;
+import android.app.PendingIntent;
+import android.content.Context;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.os.Build;
+import java.util.Calendar;
+
+public final class TidewellAlarmScheduler {
+    private static final String PREFS_NAME = "tidewell_widget_prefs";
+
+    public static final String ACTION_HYDRATION_REMINDER = "com.tidewell.app.ACTION_HYDRATION_REMINDER";
+    public static final String ACTION_CUTOFF_ALERT = "com.tidewell.app.ACTION_CUTOFF_ALERT";
+
+    private static final int REQ_HYDRATION = 7001;
+    private static final int REQ_CUTOFF = 7002;
+
+    static final String KEY_PUSH_ENABLED = "push_notifications_enabled";
+    static final String KEY_REMINDERS_ENABLED = "reminders_enabled";
+    static final String KEY_CUTOFF_ENABLED = "cutoff_alert_enabled";
+    static final String KEY_INTERVAL_MIN = "reminder_interval_min";
+    static final String KEY_RESPECT_SLEEP = "respect_sleep_hours";
+    static final String KEY_SOUND_ENABLED = "sound_enabled";
+    static final String KEY_PAUSED_UNTIL_MS = "paused_until_ms";
+    static final String KEY_NEXT_REMINDER_DUE_MS = "next_reminder_due_ms";
+    static final String KEY_CUTOFF_HH = "cutoff_hh";
+    static final String KEY_CUTOFF_MM = "cutoff_mm";
+    static final String KEY_CUTOFF_BEFORE_MIN = "cutoff_before_min";
+    static final String KEY_CUTOFF_LABEL = "cutoff_time_label";
+    static final String KEY_WAKE_HH = "wake_hh";
+    static final String KEY_WAKE_MM = "wake_mm";
+    static final String KEY_BED_HH = "bed_hh";
+    static final String KEY_BED_MM = "bed_mm";
+
+    private TidewellAlarmScheduler() {}
+
+    static SharedPreferences prefs(Context context) {
+        return context.getApplicationContext().getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+    }
+
+    public static synchronized void updateScheduleAndReschedule(
+            Context context,
+            boolean pushEnabled,
+            boolean remindersEnabled,
+            boolean cutoffEnabled,
+            int intervalMin,
+            boolean respectSleepHours,
+            boolean soundEnabled,
+            long pausedUntilMs,
+            long nextReminderDueMs,
+            int cutoffHour,
+            int cutoffMin,
+            int cutoffBeforeBedMin,
+            String cutoffTimeLabel,
+            int wakeHour,
+            int wakeMin,
+            int bedHour,
+            int bedMin
+    ) {
+        prefs(context).edit()
+                .putBoolean(KEY_PUSH_ENABLED, pushEnabled)
+                .putBoolean(KEY_REMINDERS_ENABLED, remindersEnabled)
+                .putBoolean(KEY_CUTOFF_ENABLED, cutoffEnabled)
+                .putInt(KEY_INTERVAL_MIN, Math.max(5, Math.min(360, intervalMin)))
+                .putBoolean(KEY_RESPECT_SLEEP, respectSleepHours)
+                .putBoolean(KEY_SOUND_ENABLED, soundEnabled)
+                .putLong(KEY_PAUSED_UNTIL_MS, pausedUntilMs)
+                .putLong(KEY_NEXT_REMINDER_DUE_MS, nextReminderDueMs)
+                .putInt(KEY_CUTOFF_HH, clampHour(cutoffHour))
+                .putInt(KEY_CUTOFF_MM, clampMinute(cutoffMin))
+                .putInt(KEY_CUTOFF_BEFORE_MIN, Math.max(5, cutoffBeforeBedMin))
+                .putString(KEY_CUTOFF_LABEL, cutoffTimeLabel != null ? cutoffTimeLabel : "10:00 PM")
+                .putInt(KEY_WAKE_HH, clampHour(wakeHour))
+                .putInt(KEY_WAKE_MM, clampMinute(wakeMin))
+                .putInt(KEY_BED_HH, clampHour(bedHour))
+                .putInt(KEY_BED_MM, clampMinute(bedMin))
+                .apply();
+
+        rescheduleAll(context);
+    }
+
+    public static synchronized void setNextHydrationDueMs(Context context, long dueMs) {
+        prefs(context).edit().putLong(KEY_NEXT_REMINDER_DUE_MS, dueMs).apply();
+        rescheduleAll(context);
+    }
+
+    public static synchronized void rescheduleAll(Context context) {
+        SharedPreferences p = prefs(context);
+        boolean pushEnabled = p.getBoolean(KEY_PUSH_ENABLED, false);
+        boolean remindersEnabled = p.getBoolean(KEY_REMINDERS_ENABLED, true);
+        boolean cutoffEnabled = p.getBoolean(KEY_CUTOFF_ENABLED, true);
+
+        long nowMs = System.currentTimeMillis();
+
+        // 1. Schedule Hydration Reminder Alarm
+        if (pushEnabled && remindersEnabled) {
+            int intervalMin = Math.max(5, p.getInt(KEY_INTERVAL_MIN, 60));
+            long pausedUntilMs = p.getLong(KEY_PAUSED_UNTIL_MS, 0L);
+            long storedDueMs = p.getLong(KEY_NEXT_REMINDER_DUE_MS, 0L);
+
+            long triggerAt = storedDueMs > nowMs + 15_000L
+                    ? storedDueMs
+                    : nowMs + (intervalMin * 60_000L);
+
+            if (pausedUntilMs > triggerAt) {
+                triggerAt = pausedUntilMs + 5_000L;
+            }
+
+            TidewellWidgetStore.WidgetSnapshot snap = TidewellWidgetStore.readSnapshot(context);
+            if (snap.intakeMl >= snap.goalMl) {
+                int wakeHH = p.getInt(KEY_WAKE_HH, 7);
+                int wakeMM = p.getInt(KEY_WAKE_MM, 0);
+                triggerAt = nextDailyTimestampMs(wakeHH, wakeMM, nowMs) + (intervalMin * 60_000L);
+            }
+
+            scheduleAlarm(context, REQ_HYDRATION, ACTION_HYDRATION_REMINDER, triggerAt);
+        } else {
+            cancelAlarm(context, REQ_HYDRATION, ACTION_HYDRATION_REMINDER);
+        }
+
+        // 2. Schedule Daily Bedtime Cutoff Alarm
+        if (pushEnabled && cutoffEnabled) {
+            int cutoffHH = p.getInt(KEY_CUTOFF_HH, 22);
+            int cutoffMM = p.getInt(KEY_CUTOFF_MM, 0);
+            long cutoffAt = nextDailyTimestampMs(cutoffHH, cutoffMM, nowMs);
+            scheduleAlarm(context, REQ_CUTOFF, ACTION_CUTOFF_ALERT, cutoffAt);
+        } else {
+            cancelAlarm(context, REQ_CUTOFF, ACTION_CUTOFF_ALERT);
+        }
+    }
+
+    public static long nextDailyTimestampMs(int hour24, int minute, long afterMs) {
+        Calendar cal = Calendar.getInstance();
+        cal.setTimeInMillis(afterMs);
+        cal.set(Calendar.HOUR_OF_DAY, clampHour(hour24));
+        cal.set(Calendar.MINUTE, clampMinute(minute));
+        cal.set(Calendar.SECOND, 0);
+        cal.set(Calendar.MILLISECOND, 0);
+        if (cal.getTimeInMillis() <= afterMs + 5_000L) {
+            cal.add(Calendar.DAY_OF_YEAR, 1);
+        }
+        return cal.getTimeInMillis();
+    }
+
+    public static boolean isQuietSleepOrCutoffWindow(Context context) {
+        SharedPreferences p = prefs(context);
+        if (!p.getBoolean(KEY_RESPECT_SLEEP, true)) return false;
+
+        int cutoffHH = p.getInt(KEY_CUTOFF_HH, 22);
+        int cutoffMM = p.getInt(KEY_CUTOFF_MM, 0);
+        int wakeHH = p.getInt(KEY_WAKE_HH, 7);
+        int wakeMM = p.getInt(KEY_WAKE_MM, 0);
+
+        Calendar now = Calendar.getInstance();
+        int nowMin = now.get(Calendar.HOUR_OF_DAY) * 60 + now.get(Calendar.MINUTE);
+        int cutoffTotal = cutoffHH * 60 + cutoffMM;
+        int wakeTotal = wakeHH * 60 + wakeMM;
+
+        if (cutoffTotal > wakeTotal) {
+            return nowMin >= cutoffTotal || nowMin < wakeTotal;
+        }
+        return nowMin >= cutoffTotal && nowMin < wakeTotal;
+    }
+
+    public static boolean isCutoffWindowActive(Context context) {
+        SharedPreferences p = prefs(context);
+        if (!p.getBoolean(KEY_CUTOFF_ENABLED, true)) return false;
+
+        int cutoffHH = p.getInt(KEY_CUTOFF_HH, 22);
+        int cutoffMM = p.getInt(KEY_CUTOFF_MM, 0);
+        int bedHH = p.getInt(KEY_BED_HH, 23);
+        int bedMM = p.getInt(KEY_BED_MM, 0);
+
+        Calendar now = Calendar.getInstance();
+        int nowMin = now.get(Calendar.HOUR_OF_DAY) * 60 + now.get(Calendar.MINUTE);
+        int cutoffTotal = cutoffHH * 60 + cutoffMM;
+        int bedTotal = bedHH * 60 + bedMM;
+
+        if (cutoffTotal == bedTotal) return false;
+        if (cutoffTotal < bedTotal) {
+            return nowMin >= cutoffTotal && nowMin < bedTotal;
+        }
+        return nowMin >= cutoffTotal || nowMin < bedTotal;
+    }
+
+    private static PendingIntent alarmPendingIntent(Context context, int requestCode, String action) {
+        Intent intent = new Intent(context, TidewellNotificationReceiver.class);
+        intent.setAction(action);
+        int flags = Build.VERSION.SDK_INT >= Build.VERSION_CODES.M
+                ? PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
+                : PendingIntent.FLAG_UPDATE_CURRENT;
+        return PendingIntent.getBroadcast(context, requestCode, intent, flags);
+    }
+
+    private static void scheduleAlarm(Context context, int requestCode, String action, long triggerAtMs) {
+        AlarmManager am = (AlarmManager) context.getSystemService(Context.ALARM_SERVICE);
+        if (am == null) return;
+        PendingIntent pi = alarmPendingIntent(context, requestCode, action);
+
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                if (am.canScheduleExactAlarms()) {
+                    am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMs, pi);
+                } else {
+                    am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMs, pi);
+                }
+            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMs, pi);
+            } else {
+                am.setExact(AlarmManager.RTC_WAKEUP, triggerAtMs, pi);
+            }
+        } catch (SecurityException e) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMs, pi);
+            } else {
+                am.set(AlarmManager.RTC_WAKEUP, triggerAtMs, pi);
+            }
+        }
+    }
+
+    private static void cancelAlarm(Context context, int requestCode, String action) {
+        AlarmManager am = (AlarmManager) context.getSystemService(Context.ALARM_SERVICE);
+        if (am == null) return;
+        PendingIntent pi = alarmPendingIntent(context, requestCode, action);
+        am.cancel(pi);
+    }
+
+    private static int clampHour(int h) {
+        return Math.max(0, Math.min(23, h));
+    }
+
+    private static int clampMinute(int m) {
+        return Math.max(0, Math.min(59, m));
+    }
+}

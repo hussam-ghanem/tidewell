@@ -3,35 +3,35 @@ import {
   BarChart3,
   Droplet,
   Dumbbell,
+  Home,
   Moon,
   Settings,
-  Smartphone,
   Sun,
   X,
 } from 'lucide-react';
 import {AnimatePresence, motion} from 'motion/react';
 import {WellnessProvider, useWellness} from './context/WellnessContext';
-import {TodayView} from './components/TodayView';
+import {HomeView} from './components/HomeView';
+import {WaterView} from './components/WaterView';
 import {SleepView} from './components/SleepView';
 import {WorkoutsView} from './components/WorkoutsView';
 import {StatsView} from './components/StatsView';
-import {WidgetStudioView} from './components/WidgetStudioView';
 import {SettingsModal} from './components/SettingsModal';
 import {OnboardingModal} from './components/OnboardingModal';
 import {OfflineIndicator, PWAInstallButton} from './components/PWAInstallBanner';
 
-type AppTab = 'today' | 'sleep' | 'workouts' | 'stats' | 'widget';
+type AppTab = 'home' | 'water' | 'sleep' | 'workouts' | 'stats';
 type SettingsTab = 'profile' | 'drinks' | 'reminders' | 'backup';
 
 const AppShell: React.FC = () => {
   const {snapshot, defaultCup, logDrink, toggleTheme, toast, dismissToast} = useWellness();
   const [activeTab, setActiveTab] = useState<AppTab>(() => {
-    if (typeof window === 'undefined') return 'today';
+    if (typeof window === 'undefined') return 'home';
     const tab = new URLSearchParams(window.location.search).get('tab');
-    if (tab === 'sleep' || tab === 'workouts' || tab === 'stats' || tab === 'widget') {
+    if (tab === 'water' || tab === 'sleep' || tab === 'workouts' || tab === 'stats') {
       return tab;
     }
-    return 'today';
+    return 'home';
   });
   const [settingsSection, setSettingsSection] = useState<SettingsTab | null>(null);
   const shortcutHandledRef = useRef(false);
@@ -50,28 +50,39 @@ const AppShell: React.FC = () => {
     }
   }, [defaultCup, logDrink]);
 
-  const navItems: Array<{id: AppTab; label: string; icon: React.ReactNode}> = [
-    {id: 'today', label: 'Today', icon: <Droplet className="w-5 h-5" />},
+  const desktopNavItems: Array<{id: AppTab; label: string}> = [
+    {id: 'home', label: 'Home'},
+    {id: 'water', label: 'Water'},
+    {id: 'sleep', label: 'Sleep'},
+    {id: 'workouts', label: 'Workouts'},
+    {id: 'stats', label: 'Stats'},
+  ];
+
+  const mobileNavItems: Array<{id: AppTab; label: string; icon: React.ReactNode}> = [
+    {id: 'home', label: 'Home', icon: <Home className="w-5 h-5" />},
+    {id: 'water', label: 'Water', icon: <Droplet className="w-5 h-5" />},
     {id: 'sleep', label: 'Sleep', icon: <Moon className="w-5 h-5" />},
-    {id: 'workouts', label: 'Workouts', icon: <Dumbbell className="w-5 h-5" />},
+    {id: 'workouts', label: 'Workout', icon: <Dumbbell className="w-5 h-5" />},
     {id: 'stats', label: 'Stats', icon: <BarChart3 className="w-5 h-5" />},
-    {id: 'widget', label: 'Widget', icon: <Smartphone className="w-5 h-5" />},
   ];
 
   return (
     <div className="min-h-screen flex flex-col bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100">
-      {/* Top Bar (3-Zone Contract on Desktop, Compact App Bar on Mobile) */}
+      {/* Top Bar */}
       <header className="sticky top-0 z-30 pt-[env(safe-area-inset-top)] bg-white/85 dark:bg-slate-900/85 backdrop-blur-lg border-b border-slate-200/80 dark:border-slate-800">
-        <div className="max-w-6xl mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-8">
+        <div className="max-w-6xl mx-auto px-4 sm:px-6 h-13 flex items-center justify-between gap-4">
           <button
-            onClick={() => setActiveTab('today')}
+            onClick={() => {
+              setActiveTab('home');
+              setSettingsSection(null);
+            }}
             className="font-display text-lg font-extrabold tracking-tight text-slate-900 dark:text-white whitespace-nowrap shrink-0"
           >
             Tidewell
           </button>
 
           <nav className="hidden md:flex items-center gap-6 text-sm font-medium">
-            {navItems.map((item) => {
+            {desktopNavItems.map((item) => {
               const active = activeTab === item.id;
               return (
                 <button
@@ -90,9 +101,21 @@ const AppShell: React.FC = () => {
           </nav>
 
           <div className="flex items-center gap-2 shrink-0">
+            <PWAInstallButton compact />
+            <button
+              onClick={toggleTheme}
+              aria-label="Toggle color theme"
+              className="inline-flex items-center justify-center p-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition min-h-[36px] min-w-[36px]"
+            >
+              {snapshot.theme === 'dark' ? (
+                <Sun className="w-4 h-4 text-amber-400" />
+              ) : (
+                <Moon className="w-4 h-4" />
+              )}
+            </button>
             <button
               onClick={() => setSettingsSection('profile')}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-900 dark:bg-sky-600 text-white text-xs font-semibold hover:opacity-90 transition whitespace-nowrap shrink-0 min-h-[38px]"
+              className="hidden md:inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-900 dark:bg-sky-600 text-white text-xs font-semibold hover:opacity-90 transition whitespace-nowrap shrink-0 min-h-[38px]"
             >
               <Settings className="w-3.5 h-3.5" />
               Settings
@@ -102,18 +125,7 @@ const AppShell: React.FC = () => {
       </header>
 
       {/* Main Workspace */}
-      <main className="flex-1 w-full max-w-6xl mx-auto px-4 sm:px-6 pt-4 pb-[calc(5.5rem+env(safe-area-inset-bottom))] md:pb-12">
-        <div className="mb-4 flex items-center justify-end gap-2">
-          <PWAInstallButton compact />
-          <button
-            onClick={toggleTheme}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition min-h-[36px]"
-          >
-            {snapshot.theme === 'dark' ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
-            {snapshot.theme === 'dark' ? 'Light' : 'Dark'}
-          </button>
-        </div>
-
+      <main className="flex-1 w-full max-w-6xl mx-auto px-4 sm:px-6 pt-4 pb-[calc(5.25rem+env(safe-area-inset-bottom))] md:pb-12">
         <AnimatePresence mode="wait">
           <motion.div
             key={activeTab}
@@ -122,9 +134,14 @@ const AppShell: React.FC = () => {
             exit={{opacity: 0, y: -10}}
             transition={{duration: 0.24, ease: [0.16, 1, 0.3, 1]}}
           >
-            {activeTab === 'today' && (
-              <TodayView
+            {activeTab === 'home' && (
+              <HomeView
                 onNavigate={setActiveTab}
+                onOpenSettings={(tab) => setSettingsSection(tab ?? 'profile')}
+              />
+            )}
+            {activeTab === 'water' && (
+              <WaterView
                 onOpenSettings={(tab) => setSettingsSection(tab ?? 'profile')}
               />
             )}
@@ -133,7 +150,6 @@ const AppShell: React.FC = () => {
             )}
             {activeTab === 'workouts' && <WorkoutsView />}
             {activeTab === 'stats' && <StatsView />}
-            {activeTab === 'widget' && <WidgetStudioView />}
           </motion.div>
         </AnimatePresence>
       </main>
@@ -143,29 +159,49 @@ const AppShell: React.FC = () => {
         aria-label="Mobile Navigation"
         className="md:hidden fixed bottom-0 left-0 right-0 z-40 pb-[env(safe-area-inset-bottom)] bg-white/95 dark:bg-slate-900/95 backdrop-blur-lg border-t border-slate-200 dark:border-slate-800"
       >
-        <div className="grid grid-cols-5 h-16 items-center">
-          {navItems.map((item) => {
-            const active = activeTab === item.id;
+        <div className="grid grid-cols-6 h-16 items-center">
+          {mobileNavItems.map((item) => {
+            const active = activeTab === item.id && !settingsSection;
             return (
               <button
                 key={item.id}
-                onClick={() => setActiveTab(item.id)}
-                className={`flex flex-col items-center justify-center h-full min-w-[44px] transition-colors relative ${
+                onClick={() => {
+                  setSettingsSection(null);
+                  setActiveTab(item.id);
+                }}
+                className={`flex flex-col items-center justify-center h-full min-w-[44px] px-0.5 transition-colors relative ${
                   active
                     ? 'text-sky-600 dark:text-sky-400'
                     : 'text-slate-500 dark:text-slate-400'
                 }`}
               >
                 {active && (
-                  <span className="absolute top-0 w-8 h-0.5 rounded-full bg-sky-600 dark:bg-sky-400" />
+                  <span className="absolute top-0 w-7 h-0.5 rounded-full bg-sky-600 dark:bg-sky-400" />
                 )}
                 {item.icon}
-                <span className="text-[10px] font-semibold tracking-tight mt-1">
+                <span className="text-[10px] font-semibold tracking-tight mt-1 truncate max-w-full">
                   {item.label}
                 </span>
               </button>
             );
           })}
+
+          <button
+            onClick={() => setSettingsSection('profile')}
+            className={`flex flex-col items-center justify-center h-full min-w-[44px] px-0.5 transition-colors relative ${
+              settingsSection
+                ? 'text-sky-600 dark:text-sky-400'
+                : 'text-slate-500 dark:text-slate-400'
+            }`}
+          >
+            {settingsSection && (
+              <span className="absolute top-0 w-7 h-0.5 rounded-full bg-sky-600 dark:bg-sky-400" />
+            )}
+            <Settings className="w-5 h-5" />
+            <span className="text-[10px] font-semibold tracking-tight mt-1 truncate max-w-full">
+              Settings
+            </span>
+          </button>
         </div>
       </nav>
 

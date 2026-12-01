@@ -1,4 +1,9 @@
 import {NotificationSoundId} from '../types/wellness';
+import {
+  isNativeAndroidApp,
+  requestNativeAndroidNotificationPermission,
+  showNativeAndroidNotification,
+} from './nativeWidgetBridge';
 
 export interface SoundPresetOption {
   id: NotificationSoundId;
@@ -166,14 +171,26 @@ function playSynthPreset(
 }
 
 export async function requestNotificationPermission(): Promise<NotificationPermission | 'unsupported'> {
+  if (isNativeAndroidApp()) {
+    const nativeRes = await requestNativeAndroidNotificationPermission();
+    if (nativeRes) return nativeRes;
+  }
   if (typeof window === 'undefined' || !('Notification' in window)) {
     return 'unsupported';
   }
   if (Notification.permission === 'granted') return 'granted';
-  return Notification.requestPermission();
+  try {
+    return await Notification.requestPermission();
+  } catch {
+    return 'unsupported';
+  }
 }
 
 export function sendBrowserNotification(title: string, body: string): void {
+  if (isNativeAndroidApp()) {
+    void showNativeAndroidNotification(title, body);
+    return;
+  }
   if (typeof window === 'undefined' || !('Notification' in window)) return;
   if (Notification.permission !== 'granted') return;
 

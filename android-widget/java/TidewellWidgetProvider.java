@@ -21,6 +21,12 @@ public class TidewellWidgetProvider extends AppWidgetProvider {
             R.id.btn_cup_2,
             R.id.btn_cup_3
     };
+    private static final int[] IMG_IDS = {
+            R.id.img_cup_0,
+            R.id.img_cup_1,
+            R.id.img_cup_2,
+            R.id.img_cup_3
+    };
     private static final int[] VOL_IDS = {
             R.id.txt_cup_vol_0,
             R.id.txt_cup_vol_1,
@@ -49,6 +55,7 @@ public class TidewellWidgetProvider extends AppWidgetProvider {
             TidewellWidgetStore.recordCupTap(context, cupIndex);
             updateAll(context);
             TidewellCompactWidgetProvider.updateAll(context);
+            TidewellCircleWidgetProvider.updateAll(context);
         }
     }
 
@@ -83,12 +90,17 @@ public class TidewellWidgetProvider extends AppWidgetProvider {
         views.setTextViewText(R.id.txt_percent, state.percent + "%");
         views.setProgressBar(R.id.progress_hydration, 100, state.percent, false);
 
+        int accentColor = state.cutoffActive ? 0xFF4F46E5 : 0xFF0284C7;
+        views.setInt(R.id.img_header_droplet, "setColorFilter", accentColor);
+        views.setTextColor(R.id.txt_percent, accentColor);
+
         String lastText = state.lastLogMs > 0L
                 ? "Last: " + TidewellWidgetStore.formatTimeAgo(state.lastLogMs) + " · " + state.lastDrinkName
                 : "Last log: None today";
         views.setTextViewText(R.id.txt_last_log, lastText);
 
         if (state.cutoffActive) {
+            views.setViewVisibility(R.id.txt_rich_cutoff, View.GONE);
             views.setViewVisibility(R.id.cutoff_banner, View.VISIBLE);
             views.setTextViewText(
                     R.id.txt_cutoff_banner,
@@ -96,6 +108,8 @@ public class TidewellWidgetProvider extends AppWidgetProvider {
             );
         } else {
             views.setViewVisibility(R.id.cutoff_banner, View.GONE);
+            views.setViewVisibility(R.id.txt_rich_cutoff, View.VISIBLE);
+            views.setTextViewText(R.id.txt_rich_cutoff, "Cutoff " + state.cutoffTimeLabel);
         }
 
         // Open Tidewell when tapping header
@@ -104,11 +118,17 @@ public class TidewellWidgetProvider extends AppWidgetProvider {
         PendingIntent openPending = PendingIntent.getActivity(context, 10, openAppIntent, pendingFlags());
         views.setOnClickPendingIntent(R.id.widget_header_area, openPending);
 
-        // Bind up to 4 quick-sip buttons
+        // Bind up to 4 quick-sip buttons with custom cup icons & tint
         for (int i = 0; i < 4; i++) {
             if (i < state.cups.length) {
                 TidewellWidgetStore.CupItem cup = state.cups[i];
                 views.setViewVisibility(BUTTON_IDS[i], View.VISIBLE);
+
+                int iconRes = TidewellWidgetStore.drawableResForIcon(cup.iconKey);
+                int cupColor = TidewellWidgetStore.parseColorSafe(cup.colorHex, 0xFF0284C7);
+                views.setImageViewResource(IMG_IDS[i], iconRes);
+                views.setInt(IMG_IDS[i], "setColorFilter", cupColor);
+
                 views.setTextViewText(
                         VOL_IDS[i],
                         "+" + TidewellWidgetStore.formatVolume(cup.volumeMl, state.unit, true)

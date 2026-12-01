@@ -7,10 +7,13 @@ import {
   Download,
   Edit3,
   MapPin,
+  Moon,
+  Pin,
   Plus,
   RotateCcw,
   Search,
   Star,
+  Sun,
   Trash2,
   Upload,
   Volume2,
@@ -31,12 +34,14 @@ import {
 import {
   computeBaseWaterGoalMl,
   displayToMl,
+  formatTimeShort,
   mlToDisplay,
 } from '../utils/wellnessEngine';
 import {GeocodingResult, searchLocations} from '../utils/weatherService';
 import {
   playReminderSound,
   requestNotificationPermission,
+  sendBrowserNotification,
   SOUND_PRESET_OPTIONS,
 } from '../utils/notifications';
 import {LocalSyncAdapter} from '../utils/syncAdapter';
@@ -80,6 +85,7 @@ export const SettingsModal: React.FC<{
     updateReminders,
     saveCupPreset,
     setDefaultCup,
+    togglePinWidgetCup,
     deleteCupPreset,
     resetDrinksAndCupsToDefaults,
     detectGpsWeather,
@@ -88,6 +94,7 @@ export const SettingsModal: React.FC<{
     exportBackup,
     importBackup,
     testCutoffAlert,
+    toggleTheme,
   } = useWellness();
 
   const [section, setSection] = useState<'profile' | 'drinks' | 'reminders' | 'backup'>(initialSection);
@@ -116,9 +123,7 @@ export const SettingsModal: React.FC<{
 
   // Simple Add & Edit Cup State (Name + Size + Icon + Color)
   const [newCupLabel, setNewCupLabel] = useState('');
-  const [newCupVol, setNewCupVol] = useState<string>(
-    snapshot.profile.volumeUnit === 'oz' ? '12' : '350'
-  );
+  const [newCupVol, setNewCupVol] = useState<string>('');
   const [newCupIcon, setNewCupIcon] = useState<DrinkIconKey>('droplet');
   const [newCupColor, setNewCupColor] = useState('#0284C7');
 
@@ -165,12 +170,14 @@ export const SettingsModal: React.FC<{
     e.preventDefault();
     if (!newCupLabel.trim()) return;
     const parsed = parseFloat(newCupVol);
-    const volMl = displayToMl(Number.isFinite(parsed) && parsed > 0 ? parsed : 250, unit);
+    if (!Number.isFinite(parsed) || parsed <= 0) return;
+    const volMl = displayToMl(parsed, unit);
     const cupId = `cup-${Date.now()}`;
     const drinkId = `cupdrink-${Date.now()}`;
+    const createdName = newCupLabel.trim();
     saveCupPreset({
       id: cupId,
-      label: newCupLabel.trim(),
+      label: createdName,
       volumeMl: Math.max(30, volMl),
       drinkTypeId: drinkId,
       iconKey: newCupIcon,
@@ -178,6 +185,8 @@ export const SettingsModal: React.FC<{
       pinnedToWidget: false,
     });
     setNewCupLabel('');
+    setNewCupVol('');
+    setStatusMsg(`Added "${createdName}" to your cups.`);
   };
 
   const startEditCup = (cup: CupPreset) => {
@@ -234,11 +243,24 @@ export const SettingsModal: React.FC<{
     const res = await requestNotificationPermission();
     if (res === 'granted') {
       updateReminders({browserNotificationsEnabled: true});
-      setStatusMsg('Notifications enabled for reminders and bedtime cutoff.');
+      sendBrowserNotification(
+        'Tidewell Notifications Active',
+        'Smart hydration reminders and bedtime cutoff alerts are enabled.'
+      );
+      if (snapshot.reminders.soundEnabled) {
+        playReminderSound({
+          soundId: snapshot.reminders.soundId ?? 'bright-chime',
+          volume: snapshot.reminders.soundVolume ?? 0.85,
+          customSoundDataUrl: snapshot.reminders.customSoundDataUrl,
+          variant: 'reminder',
+        });
+      }
+      setStatusMsg('Push notifications enabled and test alert sent.');
     } else if (res === 'denied') {
-      setStatusMsg('Browser notifications are blocked in site settings.');
+      updateReminders({browserNotificationsEnabled: false});
+      setStatusMsg('Notifications are blocked in Android or browser app settings.');
     } else {
-      setStatusMsg('Notifications are not supported in this browser.');
+      setStatusMsg('System notifications are not supported in this browser.');
     }
   };
 
@@ -557,7 +579,9 @@ export const SettingsModal: React.FC<{
                 </label>
                 <input
                   type="number"
-                  step={unit === 'oz' ? '0.5' : '50'}
+                  min={1}
+                  step="any"
+                  inputMode="decimal"
                   placeholder={`Auto (${mlToDisplay(calc.recommendedBaseMl, unit, false)})`}
                   value={manualGoalInput}
                   onChange={(e) => {
@@ -576,17 +600,37 @@ export const SettingsModal: React.FC<{
                 />
               </div>
 
-              <label className="flex items-center gap-2.5 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={snapshot.profile.streakGraceEnabled}
-                  onChange={(e) => updateProfile({streakGraceEnabled: e.target.checked})}
-                  className="rounded border-slate-300 text-sky-600"
-                />
-                <span className="text-xs text-slate-700 dark:text-slate-300">
-                  Enable 1-day Streak Grace
-                </span>
-              </label>
+              <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                <label className="flex items-center gap-2.5 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={snapshot.profile.streakGraceEnabled}
+                    onChange={(e) => updateProfile({streakGraceEnabled: e.target.checked})}
+                    className="rounded border-slate-300 text-sky-600"
+                  />
+                  <span className="text-xs text-slate-700 dark:text-slate-300">
+                    Enable 1-day Streak Grace
+                  </span>
+                </label>
+
+                <button
+                  type="button"
+                  onClick={toggleTheme}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800"
+                >
+                  {snapshot.theme === 'dark' ? (
+                    <>
+                      <Sun className="w-3.5 h-3.5 text-amber-400" />
+                      Switch to Light Mode
+                    </>
+                  ) : (
+                    <>
+                      <Moon className="w-3.5 h-3.5 text-slate-600" />
+                      Switch to Dark Mode
+                    </>
+                  )}
+                </button>
+              </div>
             </div>
           )}
 
@@ -599,7 +643,7 @@ export const SettingsModal: React.FC<{
                     Your Cups &amp; Drinks
                   </h3>
                   <p className="text-xs text-slate-500 dark:text-slate-400">
-                    Each cup has a name, icon, and size. Star one to set your default.
+                    Star one for your default &amp; Circle widget · Pin up to 4 for home-screen bar widgets.
                   </p>
                 </div>
                 <button
@@ -633,7 +677,9 @@ export const SettingsModal: React.FC<{
                     <input
                       type="number"
                       min={1}
-                      step={unit === 'oz' ? '0.5' : '10'}
+                      step="any"
+                      inputMode="decimal"
+                      placeholder={unit === 'oz' ? '12' : '350'}
                       value={newCupVol}
                       onChange={(e) => setNewCupVol(e.target.value)}
                       className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2.5 text-xs font-mono-tabular text-slate-900 dark:text-white"
@@ -713,7 +759,8 @@ export const SettingsModal: React.FC<{
                             <input
                               type="number"
                               min={1}
-                              step={unit === 'oz' ? '0.5' : '10'}
+                              step="any"
+                              inputMode="decimal"
                               value={editCupVol}
                               onChange={(e) => setEditCupVol(e.target.value)}
                               className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-2.5 py-2 text-xs font-mono-tabular text-slate-900 dark:text-white"
@@ -798,13 +845,13 @@ export const SettingsModal: React.FC<{
                         </div>
                       </div>
 
-                      <div className="flex items-center gap-1 shrink-0">
+                      <div className="flex items-center gap-0.5 shrink-0">
                         <button
                           type="button"
                           onClick={() => setDefaultCup(cup.id)}
                           aria-label={`Set ${cup.label} as default cup`}
-                          title={cup.isDefault ? 'Default Quick Sip cup' : 'Set as default cup'}
-                          className={`p-2 rounded-lg transition min-h-[38px] min-w-[38px] flex items-center justify-center ${
+                          title={cup.isDefault ? 'Default Quick Sip & Circle widget cup' : 'Set as default cup'}
+                          className={`p-1.5 rounded-lg transition min-h-[36px] min-w-[36px] flex items-center justify-center ${
                             cup.isDefault
                               ? 'text-amber-500 bg-amber-50 dark:bg-amber-950/50'
                               : 'text-slate-400 hover:text-amber-500'
@@ -817,9 +864,22 @@ export const SettingsModal: React.FC<{
                         </button>
                         <button
                           type="button"
+                          onClick={() => togglePinWidgetCup(cup.id)}
+                          aria-label={`${cup.pinnedToWidget ? 'Unpin' : 'Pin'} ${cup.label} on home widget`}
+                          title={cup.pinnedToWidget ? 'Pinned to home-screen widget (tap to unpin)' : 'Pin to home-screen widget'}
+                          className={`p-1.5 rounded-lg transition min-h-[36px] min-w-[36px] flex items-center justify-center ${
+                            cup.pinnedToWidget
+                              ? 'text-sky-600 dark:text-sky-400 bg-sky-50 dark:bg-sky-950/50'
+                              : 'text-slate-400 hover:text-sky-600'
+                          }`}
+                        >
+                          <Pin className="w-4 h-4" />
+                        </button>
+                        <button
+                          type="button"
                           onClick={() => startEditCup(cup)}
                           aria-label="Edit cup"
-                          className="p-2 rounded-lg text-slate-400 hover:text-sky-600 min-h-[38px] min-w-[38px] flex items-center justify-center"
+                          className="p-1.5 rounded-lg text-slate-400 hover:text-sky-600 min-h-[36px] min-w-[36px] flex items-center justify-center"
                         >
                           <Edit3 className="w-4 h-4" />
                         </button>
@@ -827,7 +887,7 @@ export const SettingsModal: React.FC<{
                           type="button"
                           onClick={() => deleteCupPreset(cup.id)}
                           aria-label="Delete cup"
-                          className="p-2 rounded-lg text-slate-400 hover:text-rose-600 min-h-[38px] min-w-[38px] flex items-center justify-center"
+                          className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 min-h-[36px] min-w-[36px] flex items-center justify-center"
                         >
                           <Trash2 className="w-4 h-4" />
                         </button>
@@ -942,9 +1002,9 @@ export const SettingsModal: React.FC<{
                     <span className="text-xs text-slate-500 dark:text-slate-400">
                       Starts at{' '}
                       <strong className="font-mono-tabular text-slate-700 dark:text-slate-200">
-                        {cutoffStatus.cutoffTimeFormatted}
+                        {formatTimeShort(cutoffStatus.cutoffTimeFormatted)}
                       </strong>{' '}
-                      ({snapshot.profile.preSleepCutoffMin} min before bedtime) · shows on Home & widgets
+                      ({snapshot.profile.preSleepCutoffMin} min before bedtime) · shows on Home &amp; widgets
                     </span>
                   </div>
                   <input
@@ -1130,25 +1190,50 @@ export const SettingsModal: React.FC<{
                 </div>
               </div>
 
-              <div className="flex flex-wrap gap-2 pt-2">
-                <button
-                  onClick={handleEnableBrowserNotifs}
-                  className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-sky-600 text-white text-xs font-semibold hover:bg-sky-700 min-h-[42px]"
-                >
-                  <Bell className="w-4 h-4" />
+              <div className="space-y-2 pt-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={handleEnableBrowserNotifs}
+                    className={`inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-white text-xs font-semibold min-h-[42px] transition ${
+                      snapshot.reminders.browserNotificationsEnabled
+                        ? 'bg-emerald-600 hover:bg-emerald-700'
+                        : 'bg-sky-600 hover:bg-sky-700'
+                    }`}
+                  >
+                    <Bell className="w-4 h-4" />
+                    {snapshot.reminders.browserNotificationsEnabled
+                      ? 'Notifications Active · Send Test'
+                      : 'Enable Push Notifications'}
+                  </button>
+                  {snapshot.reminders.browserNotificationsEnabled && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        updateReminders({browserNotificationsEnabled: false});
+                        setStatusMsg('Push notifications turned off.');
+                      }}
+                      className="px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 min-h-[42px]"
+                    >
+                      Turn Off
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      testCutoffAlert();
+                      onClose();
+                    }}
+                    className="px-4 py-2.5 rounded-xl border border-indigo-200 dark:border-indigo-800 text-xs font-medium text-indigo-700 dark:text-indigo-300 hover:bg-indigo-50 dark:hover:bg-indigo-950/50 min-h-[42px]"
+                  >
+                    Preview Cutoff Alert
+                  </button>
+                </div>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
                   {snapshot.reminders.browserNotificationsEnabled
-                    ? 'Notifications Active'
-                    : 'Enable Push Notifications'}
-                </button>
-                <button
-                  onClick={() => {
-                    testCutoffAlert();
-                    onClose();
-                  }}
-                  className="px-4 py-2.5 rounded-xl border border-indigo-200 dark:border-indigo-800 text-xs font-medium text-indigo-700 dark:text-indigo-300 hover:bg-indigo-50 dark:hover:bg-indigo-950/50 min-h-[42px]"
-                >
-                  Preview Cutoff Alert
-                </button>
+                    ? `Scheduled even when closed: hydration every ${snapshot.reminders.intervalMin}m and bedtime cutoff at ${formatTimeShort(cutoffStatus.cutoffTimeFormatted)}.`
+                    : 'Enable push notifications to receive hydration nudges and bedtime cutoff alerts outside the app.'}
+                </p>
               </div>
             </div>
           )}

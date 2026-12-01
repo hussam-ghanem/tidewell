@@ -1,4 +1,4 @@
-import {HydrationLog} from '../types/wellness';
+import {DrinkIconKey, HydrationLog} from '../types/wellness';
 
 export interface NativePinnedCup {
   id: string;
@@ -6,6 +6,8 @@ export interface NativePinnedCup {
   volumeMl: number;
   drinkTypeId: string;
   drinkName: string;
+  iconKey: DrinkIconKey;
+  colorHex: string;
 }
 
 export interface NativeWidgetSyncPayload {
@@ -18,11 +20,43 @@ export interface NativeWidgetSyncPayload {
   cutoffActive: boolean;
   cutoffTimeLabel: string;
   pinnedCupsJson: string;
+  defaultCupJson?: string;
+}
+
+export interface NativeReminderSchedulePayload {
+  pushEnabled: boolean;
+  remindersEnabled: boolean;
+  cutoffEnabled: boolean;
+  intervalMin: number;
+  respectSleepHours: boolean;
+  soundEnabled: boolean;
+  pausedUntilMs: number;
+  nextReminderDueMs: number;
+  cutoffHour: number;
+  cutoffMin: number;
+  cutoffBeforeBedMin: number;
+  cutoffTimeLabel: string;
+  wakeHour: number;
+  wakeMin: number;
+  bedHour: number;
+  bedMin: number;
 }
 
 interface NativeTidewellWidgetPlugin {
   syncState(payload: NativeWidgetSyncPayload): Promise<void>;
-  consumePendingLogs(): Promise<{logs?: Array<{id: string; dateKey: string; timestamp: string; volumeMl: number; drinkTypeId: string}>}>;
+  scheduleReminders?: (payload: NativeReminderSchedulePayload) => Promise<void>;
+  consumePendingLogs(): Promise<{
+    logs?: Array<{id: string; dateKey: string; timestamp: string; volumeMl: number; drinkTypeId: string}>;
+  }>;
+  getNativeLocation?: () => Promise<{latitude: number; longitude: number}>;
+  requestNotificationPermission?: () => Promise<{status: 'granted' | 'denied'}>;
+  showNotification?: (payload: {title: string; body: string}) => Promise<void>;
+}
+
+export function isNativeAndroidApp(): boolean {
+  if (typeof window === 'undefined') return false;
+  const cap = (window as unknown as {Capacitor?: {isNativePlatform?: () => boolean}}).Capacitor;
+  return Boolean(cap?.isNativePlatform?.());
 }
 
 function getNativePlugin(): NativeTidewellWidgetPlugin | null {
@@ -42,6 +76,18 @@ export async function syncWidgetStateToNative(payload: NativeWidgetSyncPayload):
   if (!plugin) return;
   try {
     await plugin.syncState(payload);
+  } catch {
+    // Ignore bridge failures outside native Android shell
+  }
+}
+
+export async function scheduleNativeReminders(
+  payload: NativeReminderSchedulePayload
+): Promise<void> {
+  const plugin = getNativePlugin();
+  if (!plugin?.scheduleReminders) return;
+  try {
+    await plugin.scheduleReminders(payload);
   } catch {
     // Ignore bridge failures outside native Android shell
   }
@@ -67,5 +113,33 @@ export async function drainPendingWidgetLogsFromNative(): Promise<HydrationLog[]
       }));
   } catch {
     return [];
+  }
+}
+
+export async function getNativeAndroidLocation(): Promise<{latitude: number; longitude: number} | null> {
+  const plugin = getNativePlugin();
+  if (!plugin?.getNativeLocation) return null;
+  return plugin.getNativeLocation();
+}
+
+export async function requestNativeAndroidNotificationPermission(): Promise<'granted' | 'denied' | null> {
+  const plugin = getNativePlugin();
+  if (!plugin?.requestNotificationPermission) return null;
+  try {
+    const res = await plugin.requestNotificationPermission();
+    return res?.status === 'granted' ? 'granted' : 'denied';
+  } catch {
+    return 'denied';
+  }
+}
+
+export async function showNativeAndroidNotification(title: string, body: string): Promise<boolean> {
+  const plugin = getNativePlugin();
+  if (!plugin?.showNotification) return false;
+  try {
+    await plugin.showNotification({title, body});
+    return true;
+  } catch {
+    return false;
   }
 }

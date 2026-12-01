@@ -17,8 +17,11 @@ import {useWellness} from '../context/WellnessContext';
 import {SleepQuality, SleepSession} from '../types/wellness';
 import {
   computeSleepCycleRecommendations,
+  computeSleepInterval,
   formatDuration,
   formatTimeShort,
+  isDaytimeNap,
+  summarizeSleepByDay,
   toDateKey,
 } from '../utils/wellnessEngine';
 
@@ -68,9 +71,16 @@ export const SleepView: React.FC<{
     () =>
       snapshot.sleepSessions
         .filter((s) => !s.deletedAt)
-        .sort((a, b) => b.dateKey.localeCompare(a.dateKey)),
+        .sort((a, b) => new Date(b.wakeTimeISO).getTime() - new Date(a.wakeTimeISO).getTime()),
     [snapshot.sleepSessions]
   );
+
+  const daySummaries = useMemo(() => summarizeSleepByDay(sessions), [sessions]);
+  const daySummaryMap = useMemo(
+    () => new Map(daySummaries.map((d) => [d.dateKey, d])),
+    [daySummaries]
+  );
+  const todaySummary = daySummaryMap.get(toDateKey(now)) ?? null;
 
   const cycleOptions = useMemo(
     () => computeSleepCycleRecommendations(snapshot.profile.wakeTime),
@@ -80,6 +90,16 @@ export const SleepView: React.FC<{
   const activeSleepMinutes = snapshot.activeSleepStartISO
     ? Math.max(0, Math.round((now.getTime() - new Date(snapshot.activeSleepStartISO).getTime()) / 60_000))
     : 0;
+
+  const manualPreview = useMemo(
+    () => computeSleepInterval(bedTimeStr, wakeTimeStr, wakeDate || toDateKey()),
+    [bedTimeStr, wakeTimeStr, wakeDate]
+  );
+
+  const forgotPreview = useMemo(
+    () => computeSleepInterval(forgotBedTime, forgotWakeTime, forgotWakeDate || toDateKey()),
+    [forgotBedTime, forgotWakeTime, forgotWakeDate]
+  );
 
   const openManualModal = (existing?: SleepSession) => {
     if (existing) {
@@ -102,27 +122,29 @@ export const SleepView: React.FC<{
     setShowLogModal(true);
   };
 
+  const applyNapPreset = (minutes: number) => {
+    const todayKey = toDateKey(now);
+    setWakeDate(todayKey);
+    const hourNow = now.getHours();
+    const end = new Date(now);
+    if (hourNow < 9 || hourNow > 21) {
+      end.setHours(13, 0, 0, 0);
+    }
+    const start = new Date(end.getTime() - minutes * 60_000);
+    setBedTimeStr(`${String(start.getHours()).padStart(2, '0')}:${String(start.getMinutes()).padStart(2, '0')}`);
+    setWakeTimeStr(`${String(end.getHours()).padStart(2, '0')}:${String(end.getMinutes()).padStart(2, '0')}`);
+    setNotes('Daytime nap');
+  };
+
   const handleSaveManual = (e: React.FormEvent) => {
     e.preventDefault();
-    const [wh, wm] = wakeTimeStr.split(':').map(Number);
-    const [bh, bm] = bedTimeStr.split(':').map(Number);
-
-    const wakeD = new Date(`${wakeDate}T00:00:00`);
-    wakeD.setHours(wh, wm, 0, 0);
-
-    const bedD = new Date(`${wakeDate}T00:00:00`);
-    bedD.setHours(bh, bm, 0, 0);
-    if (bedD.getTime() >= wakeD.getTime()) {
-      bedD.setDate(bedD.getDate() - 1);
-    }
-
-    const durationMin = Math.max(15, Math.round((wakeD.getTime() - bedD.getTime()) / 60_000));
+    const interval = computeSleepInterval(bedTimeStr, wakeTimeStr, wakeDate || toDateKey());
     saveSleepSession({
       id: editingId ?? undefined,
-      dateKey: wakeDate,
-      bedTimeISO: bedD.toISOString(),
-      wakeTimeISO: wakeD.toISOString(),
-      durationMin,
+      dateKey: interval.dateKey,
+      bedTimeISO: interval.bedTimeISO,
+      wakeTimeISO: interval.wakeTimeISO,
+      durationMin: interval.durationMin,
       quality,
       notes: notes.trim() || undefined,
     });
@@ -158,7 +180,7 @@ export const SleepView: React.FC<{
           className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 text-xs font-semibold hover:bg-slate-50 dark:hover:bg-slate-800 transition min-h-[42px] self-start sm:self-auto"
         >
           <Plus className="w-4 h-4" />
-          Log Past Night
+          Log Sleep / Nap
         </button>
       </div>
 
@@ -175,7 +197,7 @@ export const SleepView: React.FC<{
               <Sparkles className="w-3.5 h-3.5" />
               {learnedSleep.hasEnoughData
                 ? `Learned usual schedule (${learnedSleep.nightsCount} nights): ${formatTimeShort(learnedSleep.learnedBedTimeHHmm)} → ${formatTimeShort(learnedSleep.learnedWakeTimeHHmm)}`
-                : 'Just tap Going to Sleep at night — Tidewell learns your schedule automatically'}
+                : 'Log your nights and naps — Tidewell learns your schedule automatically'}
             </span>
 
             {snapshot.activeSleepStartISO ? (
@@ -192,11 +214,16 @@ export const SleepView: React.FC<{
                 <h2 className="text-2xl sm:text-3xl font-bold tracking-tight">
                   {sleepEval.lastNightShortfallMin >= 30
                     ? `You slept ${formatDuration(sleepEval.lastNightShortfallMin)} less last night`
-                    : learnedSleep.hasEnoughData
-                      ? `Averaging ${formatDuration(learnedSleep.avgDurationMin)} per night`
-                      : 'Ready to track tonight'}
+                    : todaySummary
+                      ? `Today's rest: ${formatDuration(todaySummary.totalDurationMin)}${todaySummary.sessions.length > 1 ? ` (${todaySummary.sessions.length} sleeps)` : ''}`
+                      : learnedSleep.hasEnoughData
+                        ? `Averaging ${formatDuration(learnedSleep.avgDurationMin)} per night`
+                        : 'Ready to track tonight or a nap'}
                 </h2>
                 <p className="text-sm text-indigo-100 mt-1">
+                  {todaySummary && sleepEval.lastNightShortfallMin >= 30
+                    ? `Today's logged total: ${formatDuration(todaySummary.totalDurationMin)} · `
+                    : ''}
                   Target wake-up: {formatTimeShort(snapshot.profile.wakeTime)} · Stop drinking cutoff at {formatTimeShort(cutoffStatus.cutoffTimeFormatted)}
                 </p>
               </div>
@@ -395,31 +422,45 @@ export const SleepView: React.FC<{
         <div className="lg:col-span-5">
           <section className="rounded-[24px] bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-5 shadow-sm">
             <h3 className="text-sm font-bold text-slate-900 dark:text-white pb-3 border-b border-slate-100 dark:border-slate-800">
-              Sleep History ({sessions.length} nights)
+              Sleep History ({sessions.length} {sessions.length === 1 ? 'log' : 'logs'})
             </h3>
             {sessions.length === 0 ? (
               <p className="py-10 text-center text-xs text-slate-500 dark:text-slate-400">
-                No nights logged yet. Tap &quot;I&apos;m Going to Sleep&quot; tonight or quick-log last night.
+                No sleep logged yet. Tap &quot;I&apos;m Going to Sleep&quot; tonight or log a nap or past night.
               </p>
             ) : (
               <ul className="divide-y divide-slate-100 dark:divide-slate-800 max-h-[460px] overflow-y-auto">
-                {sessions.slice(0, 14).map((s) => {
-                  const shortfall = Math.max(0, learnedSleep.recommendedTargetMin - s.durationMin);
+                {sessions.slice(0, 20).map((s) => {
+                  const isNap = isDaytimeNap(s);
+                  const daySum = daySummaryMap.get(s.dateKey);
+                  const dayTotalShortfall =
+                    !isNap && daySum && daySum.hasMainSleep
+                      ? Math.max(0, learnedSleep.recommendedTargetMin - daySum.totalDurationMin)
+                      : 0;
                   return (
                     <li key={s.id} className="py-3 flex items-center justify-between gap-3">
                       <div className="min-w-0">
-                        <div className="flex items-center gap-2 text-sm font-semibold text-slate-900 dark:text-white">
+                        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-sm font-semibold text-slate-900 dark:text-white">
                           <span className="font-mono-tabular">{formatDuration(s.durationMin)}</span>
                           <span className="text-xs font-normal text-slate-500 dark:text-slate-400">
                             · {s.dateKey}
                           </span>
-                          {shortfall >= 30 && (
+                          {isNap ? (
+                            <span className="text-[11px] font-semibold text-indigo-600 dark:text-indigo-400">
+                              · Nap
+                            </span>
+                          ) : dayTotalShortfall >= 30 ? (
                             <span className="text-[11px] font-medium text-amber-600 dark:text-amber-400">
-                              · -{formatDuration(shortfall)}
+                              · -{formatDuration(dayTotalShortfall)}
+                            </span>
+                          ) : null}
+                          {daySum && daySum.sessions.length > 1 && !isNap && (
+                            <span className="text-[11px] font-normal text-slate-400 dark:text-slate-500">
+                              · Day total {formatDuration(daySum.totalDurationMin)}
                             </span>
                           )}
                         </div>
-                        <div className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 flex items-center gap-1.5">
+                        <div className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 flex flex-wrap items-center gap-1.5">
                           <Moon className="w-3 h-3" />
                           <span>{formatTimeShort(s.bedTimeISO)}</span>
                           <span>→</span>
@@ -427,6 +468,12 @@ export const SleepView: React.FC<{
                           <span>{formatTimeShort(s.wakeTimeISO)}</span>
                           <span>·</span>
                           <span className="capitalize">{s.quality}</span>
+                          {s.notes && (
+                            <>
+                              <span>·</span>
+                              <span className="truncate max-w-[140px]">{s.notes}</span>
+                            </>
+                          )}
                         </div>
                       </div>
 
@@ -559,11 +606,22 @@ export const SleepView: React.FC<{
                 </div>
               </div>
 
+              <div className="rounded-xl bg-slate-50 dark:bg-slate-800/50 px-3.5 py-2.5 flex items-center justify-between text-xs">
+                <span className="text-slate-500 dark:text-slate-400">
+                  {forgotPreview.bedTimeISO.slice(0, 10) === forgotPreview.wakeTimeISO.slice(0, 10)
+                    ? 'Same-day nap / rest'
+                    : 'Overnight sleep'}
+                </span>
+                <span className="font-mono-tabular font-bold text-indigo-600 dark:text-indigo-400">
+                  {formatDuration(forgotPreview.durationMin)}
+                </span>
+              </div>
+
               <button
                 type="submit"
                 className="w-full rounded-xl bg-indigo-600 text-white py-3 text-sm font-semibold hover:bg-indigo-700 min-h-[48px]"
               >
-                Save Last Night
+                Save Sleep Log
               </button>
             </form>
             </motion.div>
@@ -648,22 +706,62 @@ export const SleepView: React.FC<{
             >
             <div className="flex items-center justify-between pb-3 border-b border-slate-100 dark:border-slate-800">
               <h3 className="text-lg font-bold text-slate-900 dark:text-white">
-                {editingId ? 'Edit Sleep Log' : 'Log Past Night'}
+                {editingId ? 'Edit Sleep Log' : 'Log Sleep or Nap'}
               </h3>
               <button
                 onClick={() => setShowLogModal(false)}
+                aria-label="Close modal"
                 className="p-2 rounded-xl text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
             <form onSubmit={handleSaveManual} className="mt-4 space-y-4">
+              {!editingId && (
+                <div className="grid grid-cols-4 gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setWakeDate(toDateKey(now));
+                      setBedTimeStr(learnedSleep.learnedBedTimeHHmm);
+                      setWakeTimeStr(snapshot.profile.wakeTime);
+                      setNotes('');
+                    }}
+                    className="py-1.5 px-2 rounded-xl border border-slate-200 dark:border-slate-700 text-[11px] font-semibold text-slate-700 dark:text-slate-200 hover:border-indigo-500"
+                  >
+                    Last Night
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => applyNapPreset(30)}
+                    className="py-1.5 px-2 rounded-xl border border-slate-200 dark:border-slate-700 text-[11px] font-semibold text-slate-700 dark:text-slate-200 hover:border-indigo-500"
+                  >
+                    30m Nap
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => applyNapPreset(60)}
+                    className="py-1.5 px-2 rounded-xl border border-slate-200 dark:border-slate-700 text-[11px] font-semibold text-slate-700 dark:text-slate-200 hover:border-indigo-500"
+                  >
+                    1h Nap
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => applyNapPreset(90)}
+                    className="py-1.5 px-2 rounded-xl border border-slate-200 dark:border-slate-700 text-[11px] font-semibold text-slate-700 dark:text-slate-200 hover:border-indigo-500"
+                  >
+                    90m Nap
+                  </button>
+                </div>
+              )}
+
               <div>
                 <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1">
                   Wake-Up Date
                 </label>
                 <input
                   type="date"
+                  max={toDateKey(now)}
                   value={wakeDate}
                   onChange={(e) => setWakeDate(e.target.value)}
                   className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2.5 text-sm font-mono-tabular text-slate-900 dark:text-white"
@@ -696,6 +794,18 @@ export const SleepView: React.FC<{
                   />
                 </div>
               </div>
+
+              <div className="rounded-xl bg-indigo-50/70 dark:bg-indigo-950/40 border border-indigo-200/70 dark:border-indigo-900/60 px-3.5 py-2.5 flex items-center justify-between text-xs">
+                <span className="text-slate-600 dark:text-slate-300">
+                  {manualPreview.bedTimeISO.slice(0, 10) === manualPreview.wakeTimeISO.slice(0, 10)
+                    ? 'Same-day nap / rest'
+                    : 'Overnight sleep'}
+                </span>
+                <span className="font-mono-tabular font-bold text-indigo-700 dark:text-indigo-300">
+                  {formatDuration(manualPreview.durationMin)}
+                </span>
+              </div>
+
               <div>
                 <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1.5">
                   Sleep Quality
@@ -717,6 +827,21 @@ export const SleepView: React.FC<{
                   ))}
                 </div>
               </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1">
+                  Note (optional)
+                </label>
+                <input
+                  type="text"
+                  maxLength={50}
+                  placeholder="e.g., Daytime nap, Deep rest"
+                  value={notes}
+                  onChange={(e) => setNotes(e.target.value)}
+                  className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm text-slate-900 dark:text-white"
+                />
+              </div>
+
               <button
                 type="submit"
                 className="w-full rounded-xl bg-indigo-600 text-white py-3 text-sm font-semibold hover:bg-indigo-700 min-h-[48px]"

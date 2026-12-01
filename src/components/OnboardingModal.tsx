@@ -10,12 +10,15 @@ import {
   mlToDisplay,
 } from '../utils/wellnessEngine';
 import {GeocodingResult, searchLocations} from '../utils/weatherService';
+import {isNativeAndroidApp} from '../utils/nativeWidgetBridge';
+import {requestNotificationPermission} from '../utils/notifications';
 
 export const OnboardingModal: React.FC = () => {
   const {
     snapshot,
     weatherLoading,
     updateProfile,
+    updateReminders,
     detectGpsWeather,
     setLocationAndFetchWeather,
   } = useWellness();
@@ -24,7 +27,11 @@ export const OnboardingModal: React.FC = () => {
   const [cityResults, setCityResults] = useState<GeocodingResult[]>([]);
   const [weightInput, setWeightInput] = useState<string>(String(snapshot.profile.weight));
 
-  if (snapshot.profile.onboardingComplete) return null;
+  const autostartSkip =
+    typeof window !== 'undefined' &&
+    new URLSearchParams(window.location.search).get('autostart') === '1';
+
+  if (snapshot.profile.onboardingComplete || autostartSkip) return null;
 
   const {profile} = snapshot;
   const calc = computeBaseWaterGoalMl(profile, snapshot.weatherCache);
@@ -246,7 +253,15 @@ export const OnboardingModal: React.FC = () => {
           <div className="pt-1">
             <button
               type="button"
-              onClick={() => updateProfile({onboardingComplete: true})}
+              onClick={async () => {
+                if (isNativeAndroidApp() && !snapshot.reminders.browserNotificationsEnabled) {
+                  const res = await requestNotificationPermission();
+                  if (res === 'granted') {
+                    updateReminders({browserNotificationsEnabled: true});
+                  }
+                }
+                updateProfile({onboardingComplete: true});
+              }}
               className="w-full rounded-xl bg-sky-600 text-white py-3 text-sm font-semibold hover:bg-sky-700 transition min-h-[48px]"
             >
               Get Started
