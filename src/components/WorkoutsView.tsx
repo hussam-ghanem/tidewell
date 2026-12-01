@@ -1,5 +1,5 @@
 import React, {useMemo, useState} from 'react';
-import {Check, Droplet, Dumbbell, Edit3, Plus, Trash2, X} from 'lucide-react';
+import {Check, Droplet, Edit3, Plus, Trash2, X} from 'lucide-react';
 import {useWellness} from '../context/WellnessContext';
 import {WorkoutCategory, WorkoutSession} from '../types/wellness';
 import {
@@ -23,10 +23,8 @@ export const WorkoutsView: React.FC = () => {
   const {
     snapshot,
     workoutConsistency,
-    quickMarkWorkedOutToday,
     saveWorkout,
     deleteWorkout,
-    updateProfile,
   } = useWellness();
 
   const unit = snapshot.profile.volumeUnit;
@@ -147,13 +145,15 @@ export const WorkoutsView: React.FC = () => {
           <div className="flex flex-col gap-2.5 shrink-0">
             {!workoutConsistency.workedOutToday ? (
               <button
-                onClick={() => quickMarkWorkedOutToday('workout')}
+                type="button"
+                onClick={() => openModal()}
                 className="px-6 py-3.5 rounded-2xl bg-white text-emerald-700 hover:bg-emerald-50 text-sm font-bold shadow-lg active:scale-[0.97] transition min-h-[52px] whitespace-nowrap"
               >
-                Mark Worked Out Today
+                Log Workout Today
               </button>
             ) : (
               <button
+                type="button"
                 onClick={() => openModal()}
                 className="px-6 py-3.5 rounded-2xl bg-white/15 hover:bg-white/25 text-white text-sm font-semibold transition min-h-[48px] whitespace-nowrap"
               >
@@ -164,97 +164,75 @@ export const WorkoutsView: React.FC = () => {
         </div>
       </section>
 
-      {/* Settings & History */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-        <div className="lg:col-span-4 rounded-[24px] bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-5 shadow-sm space-y-4">
-          <h2 className="text-sm font-bold text-slate-900 dark:text-white">
-            Hydration Connection
-          </h2>
-          <label className="flex items-start gap-3 cursor-pointer">
-            <input
-              type="checkbox"
-              checked={snapshot.profile.autoLinkWorkoutSweat}
-              onChange={(e) => updateProfile({autoLinkWorkoutSweat: e.target.checked})}
-              className="mt-1 rounded border-slate-300 text-emerald-600 focus:ring-emerald-500"
-            />
-            <span className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
-              Automatically add a simple +{mlToDisplay(350, unit)} hydration bump when marking a workout day
-            </span>
-          </label>
-          <p className="text-xs text-slate-500 dark:text-slate-400 pt-2 border-t border-slate-100 dark:border-slate-800">
-            You can always uncheck this per workout if you only want to track training consistency without changing your water goal.
-          </p>
-        </div>
+      {/* Workout History */}
+      <section className="rounded-[24px] bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-5 shadow-sm">
+        <h2 className="text-sm font-bold text-slate-900 dark:text-white pb-3 border-b border-slate-100 dark:border-slate-800">
+          Workout Log ({workouts.length})
+        </h2>
 
-        <div className="lg:col-span-8 rounded-[24px] bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-5 shadow-sm">
-          <h2 className="text-sm font-bold text-slate-900 dark:text-white pb-3 border-b border-slate-100 dark:border-slate-800">
-            Workout Log ({workouts.length})
-          </h2>
-
-          {workouts.length === 0 ? (
-            <div className="py-10 text-center">
-              <p className="text-sm font-medium text-slate-700 dark:text-slate-200">
-                No workouts logged yet
-              </p>
-              <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-                Tap &quot;Mark Worked Out Today&quot; whenever you train or stay active.
-              </p>
-            </div>
-          ) : (
-            <ul className="divide-y divide-slate-100 dark:divide-slate-800">
-              {workouts.map((w) => (
-                <li key={w.id} className="py-3.5 flex items-center justify-between gap-3">
-                  <div className="flex items-center gap-3 min-w-0">
-                    <div className="w-10 h-10 rounded-xl bg-emerald-50 dark:bg-emerald-950/50 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0">
-                      <WorkoutIcon category={w.category} className="w-5 h-5" />
+        {workouts.length === 0 ? (
+          <div className="py-10 text-center">
+            <p className="text-sm font-medium text-slate-700 dark:text-slate-200">
+              No workouts logged yet
+            </p>
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+              Tap &quot;Log Workout Today&quot; whenever you train or stay active.
+            </p>
+          </div>
+        ) : (
+          <ul className="divide-y divide-slate-100 dark:divide-slate-800">
+            {workouts.map((w) => (
+              <li key={w.id} className="py-3.5 flex items-center justify-between gap-3">
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className="w-10 h-10 rounded-xl bg-emerald-50 dark:bg-emerald-950/50 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0">
+                    <WorkoutIcon category={w.category} className="w-5 h-5" />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="text-sm font-semibold text-slate-900 dark:text-white truncate">
+                      {WORKOUT_CATEGORY_LABELS[w.category]}
+                      {w.notes ? ` · ${w.notes}` : ''}
                     </div>
-                    <div className="min-w-0">
-                      <div className="text-sm font-semibold text-slate-900 dark:text-white truncate">
-                        {WORKOUT_CATEGORY_LABELS[w.category]}
-                        {w.notes ? ` · ${w.notes}` : ''}
-                      </div>
-                      <div className="text-xs text-slate-500 dark:text-slate-400 flex flex-wrap items-center gap-1.5 mt-0.5">
-                        <span className="font-mono-tabular">{w.dateKey}</span>
-                        {w.durationMin && (
-                          <>
-                            <span>·</span>
-                            <span className="font-mono-tabular">{w.durationMin}m</span>
-                          </>
-                        )}
-                        {w.addHydrationBoost && (
-                          <>
-                            <span>·</span>
-                            <span className="text-sky-600 dark:text-sky-400 inline-flex items-center gap-0.5 font-mono-tabular">
-                              <Droplet className="w-3 h-3" />+{mlToDisplay(w.sweatBoostMl, unit)}
-                            </span>
-                          </>
-                        )}
-                      </div>
+                    <div className="text-xs text-slate-500 dark:text-slate-400 flex flex-wrap items-center gap-1.5 mt-0.5">
+                      <span className="font-mono-tabular">{w.dateKey}</span>
+                      {w.durationMin && (
+                        <>
+                          <span>·</span>
+                          <span className="font-mono-tabular">{w.durationMin}m</span>
+                        </>
+                      )}
+                      {w.addHydrationBoost && (
+                        <>
+                          <span>·</span>
+                          <span className="text-sky-600 dark:text-sky-400 inline-flex items-center gap-0.5 font-mono-tabular">
+                            <Droplet className="w-3 h-3" />+{mlToDisplay(w.sweatBoostMl, unit)}
+                          </span>
+                        </>
+                      )}
                     </div>
                   </div>
+                </div>
 
-                  <div className="flex items-center gap-1 shrink-0">
-                    <button
-                      onClick={() => openModal(w)}
-                      aria-label="Edit workout"
-                      className="p-2 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
-                    >
-                      <Edit3 className="w-3.5 h-3.5" />
-                    </button>
-                    <button
-                      onClick={() => deleteWorkout(w.id)}
-                      aria-label="Delete workout"
-                      className="p-2 rounded-lg text-slate-400 hover:text-rose-600"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                </li>
-              ))}
-            </ul>
-          )}
-        </div>
-      </div>
+                <div className="flex items-center gap-1 shrink-0">
+                  <button
+                    onClick={() => openModal(w)}
+                    aria-label="Edit workout"
+                    className="p-2 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
+                  >
+                    <Edit3 className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    onClick={() => deleteWorkout(w.id)}
+                    aria-label="Delete workout"
+                    className="p-2 rounded-lg text-slate-400 hover:text-rose-600"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
 
       {/* Simple Workout Logger / Editor Modal */}
       {showModal && (

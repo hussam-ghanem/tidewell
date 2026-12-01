@@ -405,7 +405,9 @@ export const HomeView: React.FC<HomeViewProps> = ({onNavigate, onOpenSettings}) 
             <span className="text-slate-600 dark:text-slate-300 truncate">
               {sleepEval.lastNightShortfallMin >= 30 && !snapshot.activeSleepStartISO
                 ? `${formatDuration(sleepEval.lastNightShortfallMin)} shortfall`
-                : `Bedtime ~${formatTimeShort(cutoffStatus.effectiveBedTimeHHmm)}`}
+                : sleepEval.bedtimeSpreadMin >= 60 && !snapshot.activeSleepStartISO
+                  ? `±${formatDuration(sleepEval.bedtimeSpreadMin / 2)} bedtime drift`
+                  : `Bedtime ~${formatTimeShort(cutoffStatus.effectiveBedTimeHHmm)}`}
             </span>
             <span className="font-semibold text-indigo-600 dark:text-indigo-400 shrink-0">
               Open Sleep

@@ -6,6 +6,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.os.Build;
+import android.os.PowerManager;
 import java.util.Calendar;
 
 public final class TidewellAlarmScheduler {
@@ -40,6 +41,18 @@ public final class TidewellAlarmScheduler {
         return context.getApplicationContext().getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
     }
 
+    public static boolean canScheduleExactAlarms(Context context) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return true;
+        AlarmManager am = (AlarmManager) context.getSystemService(Context.ALARM_SERVICE);
+        return am != null && am.canScheduleExactAlarms();
+    }
+
+    public static boolean isIgnoringBatteryOptimizations(Context context) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return true;
+        PowerManager pm = (PowerManager) context.getSystemService(Context.POWER_SERVICE);
+        return pm != null && pm.isIgnoringBatteryOptimizations(context.getPackageName());
+    }
+
     public static synchronized void updateScheduleAndReschedule(
             Context context,
             boolean pushEnabled,
@@ -59,15 +72,28 @@ public final class TidewellAlarmScheduler {
             int bedHour,
             int bedMin
     ) {
-        prefs(context).edit()
+        SharedPreferences p = prefs(context);
+        long nowMs = System.currentTimeMillis();
+        int safeInterval = Math.max(5, Math.min(360, intervalMin));
+        long existingDue = p.getLong(KEY_NEXT_REMINDER_DUE_MS, 0L);
+
+        // If native background receiver already scheduled a valid upcoming alarm and JS sent a stale past timestamp, keep the upcoming one
+        long effectiveDue = nextReminderDueMs;
+        if (nextReminderDueMs <= nowMs + 15_000L
+                && existingDue > nowMs + 15_000L
+                && existingDue <= nowMs + (safeInterval * 60_000L)) {
+            effectiveDue = existingDue;
+        }
+
+        p.edit()
                 .putBoolean(KEY_PUSH_ENABLED, pushEnabled)
                 .putBoolean(KEY_REMINDERS_ENABLED, remindersEnabled)
                 .putBoolean(KEY_CUTOFF_ENABLED, cutoffEnabled)
-                .putInt(KEY_INTERVAL_MIN, Math.max(5, Math.min(360, intervalMin)))
+                .putInt(KEY_INTERVAL_MIN, safeInterval)
                 .putBoolean(KEY_RESPECT_SLEEP, respectSleepHours)
                 .putBoolean(KEY_SOUND_ENABLED, soundEnabled)
                 .putLong(KEY_PAUSED_UNTIL_MS, pausedUntilMs)
-                .putLong(KEY_NEXT_REMINDER_DUE_MS, nextReminderDueMs)
+                .putLong(KEY_NEXT_REMINDER_DUE_MS, effectiveDue)
                 .putInt(KEY_CUTOFF_HH, clampHour(cutoffHour))
                 .putInt(KEY_CUTOFF_MM, clampMinute(cutoffMin))
                 .putInt(KEY_CUTOFF_BEFORE_MIN, Math.max(5, cutoffBeforeBedMin))
@@ -79,6 +105,15 @@ public final class TidewellAlarmScheduler {
                 .apply();
 
         rescheduleAll(context);
+    }
+
+    public static synchronized void onWaterLoggedFromWidget(Context context) {
+        SharedPreferences p = prefs(context);
+        if (!p.getBoolean(KEY_PUSH_ENABLED, false) || !p.getBoolean(KEY_REMINDERS_ENABLED, true)) {
+            return;
+        }
+        int intervalMin = Math.max(5, p.getInt(KEY_INTERVAL_MIN, 60));
+        setNextHydrationDueMs(context, System.currentTimeMillis() + (intervalMin * 60_000L));
     }
 
     public static synchronized void setNextHydrationDueMs(Context context, long dueMs) {
@@ -115,6 +150,9 @@ public final class TidewellAlarmScheduler {
                 triggerAt = nextDailyTimestampMs(wakeHH, wakeMM, nowMs) + (intervalMin * 60_000L);
             }
 
+            if (storedDueMs != triggerAt) {
+                p.edit().putLong(KEY_NEXT_REMINDER_DUE_MS, triggerAt).apply();
+            }
             scheduleAlarm(context, REQ_HYDRATION, ACTION_HYDRATION_REMINDER, triggerAt);
         } else {
             cancelAlarm(context, REQ_HYDRATION, ACTION_HYDRATION_REMINDER);
@@ -124,7 +162,7 @@ public final class TidewellAlarmScheduler {
         if (pushEnabled && cutoffEnabled) {
             int cutoffHH = p.getInt(KEY_CUTOFF_HH, 22);
             int cutoffMM = p.getInt(KEY_CUTOFF_MM, 0);
-            long cutoffAt = nextDailyTimestampMs(cutoffHH, cutoffMM, nowMs);
+            long cutoffAt = nextDailyTimestampMs(cutoffHH, cutoffMM, nowMs + 60_000L);
             scheduleAlarm(context, REQ_CUTOFF, ACTION_CUTOFF_ALERT, cutoffAt);
         } else {
             cancelAlarm(context, REQ_CUTOFF, ACTION_CUTOFF_ALERT);
@@ -138,7 +176,7 @@ public final class TidewellAlarmScheduler {
         cal.set(Calendar.MINUTE, clampMinute(minute));
         cal.set(Calendar.SECOND, 0);
         cal.set(Calendar.MILLISECOND, 0);
-        if (cal.getTimeInMillis() <= afterMs + 5_000L) {
+        if (cal.getTimeInMillis() <= afterMs + 60_000L) {
             cal.add(Calendar.DAY_OF_YEAR, 1);
         }
         return cal.getTimeInMillis();

@@ -14,6 +14,7 @@ import android.graphics.Typeface;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.util.TypedValue;
 import android.view.View;
 import android.widget.RemoteViews;
 
@@ -71,7 +72,7 @@ public class TidewellCircleWidgetProvider extends AppWidgetProvider {
             int accentColor,
             int pxSize
     ) {
-        int size = Math.max(220, Math.min(340, pxSize));
+        int size = Math.max(240, Math.min(540, pxSize));
         Bitmap bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
         Canvas canvas = new Canvas(bitmap);
 
@@ -103,7 +104,7 @@ public class TidewellCircleWidgetProvider extends AppWidgetProvider {
             canvas.drawArc(oval, -90f, sweep, false, progressPaint);
         }
 
-        // Percentage text in center
+        // Percentage text centered cleanly inside ring
         Paint pctPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         pctPaint.setColor(0xFF0F172A);
         pctPaint.setTextAlign(Paint.Align.CENTER);
@@ -157,13 +158,39 @@ public class TidewellCircleWidgetProvider extends AppWidgetProvider {
         int ringAccent = state.cutoffActive ? 0xFF4F46E5 : cupColor;
 
         Bundle options = manager.getAppWidgetOptions(widgetId);
-        int minDp = 120;
+        int wDp = 150;
+        int hDp = 150;
         if (options != null) {
-            int wDp = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 120);
-            int hDp = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 120);
-            minDp = Math.max(110, Math.min(wDp, hDp));
+            int minW = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 140);
+            int maxW = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_WIDTH, minW);
+            int minH = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 140);
+            int maxH = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, minH);
+            // Average min/max reports actual visual span cleanly on MIUI/HyperOS & Pixel launchers
+            wDp = Math.max(110, (minW + maxW) / 2);
+            hDp = Math.max(110, (minH + maxH) / 2);
         }
-        int pxSize = minDp >= 180 ? 300 : 220;
+
+        int shortSideDp = Math.max(110, Math.min(wDp, hDp));
+        float density = context.getResources().getDisplayMetrics().density;
+
+        // If launcher stretches widget into a wide rectangle, balance horizontal padding so content stays centered
+        int basePadDp = shortSideDp >= 210 ? 14 : 10;
+        int extraHorizDp = wDp > hDp + 44 ? Math.min(48, (wDp - hDp) / 3) : 0;
+        int hPadPx = Math.round((basePadDp + extraHorizDp) * density);
+        int vPadPx = Math.round(basePadDp * density);
+        views.setViewPadding(R.id.circle_widget_root, hPadPx, vPadPx, hPadPx, vPadPx);
+
+        // Scale typography smoothly with widget size so extending actually enlarges readability
+        float headerSp = shortSideDp >= 215 ? 12.5f : (shortSideDp >= 165 ? 11.5f : 10.5f);
+        float subSp = shortSideDp >= 215 ? 11.0f : (shortSideDp >= 165 ? 10.0f : 9.5f);
+        float pillSp = shortSideDp >= 215 ? 12.0f : (shortSideDp >= 165 ? 11.0f : 10.5f);
+        views.setTextViewTextSize(R.id.txt_circle_intake, TypedValue.COMPLEX_UNIT_SP, headerSp);
+        views.setTextViewTextSize(R.id.txt_circle_cutoff_badge, TypedValue.COMPLEX_UNIT_SP, subSp);
+        views.setTextViewTextSize(R.id.txt_circle_last_log, TypedValue.COMPLEX_UNIT_SP, subSp);
+        views.setTextViewTextSize(R.id.txt_circle_cup_action, TypedValue.COMPLEX_UNIT_SP, pillSp);
+
+        int ringDp = Math.max(80, shortSideDp - 40);
+        int pxSize = Math.round(ringDp * Math.min(3.0f, Math.max(2.0f, density)));
 
         Bitmap ringBitmap = renderCircleRingBitmap(state, defaultCup, ringAccent, pxSize);
         views.setImageViewBitmap(R.id.img_circle_gauge, ringBitmap);

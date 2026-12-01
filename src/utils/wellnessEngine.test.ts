@@ -2,13 +2,14 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   buildOvertimeSeriesRange,
+  computeHydrationPace,
   computeSleepInterval,
   evaluateSleepHealth,
   isDaytimeNap,
   learnSleepSchedule,
   summarizeSleepByDay,
 } from './wellnessEngine';
-import {SleepSession, UserProfile} from '../types/wellness';
+import {HydrationLog, SleepSession, UserProfile} from '../types/wellness';
 
 const baseProfile: UserProfile = {
   sex: 'male',
@@ -121,3 +122,65 @@ test('standalone daytime nap does not trigger false night shortfall warning', ()
   assert.equal(evaluation.lastNightShortfallMin, 0);
   assert.equal(evaluation.verdict, 'on-track');
 });
+
+test('evaluateSleepHealth detects bedtime drift even when total duration meets target, and updates on edit', () => {
+  const n1 = computeSleepInterval('23:15', '06:45', '2026-11-28'); // 7h30m
+  const n2 = computeSleepInterval('23:30', '07:00', '2026-11-29'); // 7h30m
+  const shiftedNight = computeSleepInterval('01:45', '09:15', '2026-11-30'); // 7h30m but ~2h15m later
+
+  const sessionsWithDrift: SleepSession[] = [
+    {id: '1', ...n1, quality: 'rested', updatedAt: n1.wakeTimeISO},
+    {id: '2', ...n2, quality: 'rested', updatedAt: n2.wakeTimeISO},
+    {id: '3', ...shiftedNight, quality: 'rested', updatedAt: shiftedNight.wakeTimeISO},
+  ];
+
+  const driftEval = evaluateSleepHealth(sessionsWithDrift, baseProfile);
+  assert.equal(driftEval.verdict, 'needs-improvement');
+  assert.equal(driftEval.bedtimeDriftDirection, 'later');
+  assert.ok(driftEval.bedtimeSpreadMin >= 120);
+
+  // Edit the shifted session back near usual bedtime -> verdict & drift recover cleanly
+  const editedNight = computeSleepInterval('23:25', '06:55', '2026-11-30');
+  const editedSessions: SleepSession[] = [
+    ...sessionsWithDrift.slice(0, 2),
+    {id: '3', ...editedNight, quality: 'rested', updatedAt: editedNight.wakeTimeISO},
+  ];
+  const recoveredEval = evaluateSleepHealth(editedSessions, baseProfile);
+  assert.equal(recoveredEval.verdict, 'on-track');
+  assert.equal(recoveredEval.bedtimeDriftDirection, 'steady');
+});
+
+test('morning rehydration window closes immediately after logging a drink past wake time', () => {
+  const nowMorning = new Date(2026, 10, 30, 7, 15, 0); // 7:15 AM after 7:00 AM wake
+  const beforeDrink = computeHydrationPace(
+    baseProfile,
+    [],
+    [],
+    2500,
+    0,
+    nowMorning,
+    false
+  );
+  assert.equal(beforeDrink.inMorningBoostWindow, true);
+
+  const morningDrink: HydrationLog = {
+    id: 'h-morning',
+    dateKey: '2026-11-30',
+    timestamp: nowMorning.toISOString(),
+    drinkTypeId: 'water',
+    volumeMl: 300,
+    note: 'Morning Boost',
+    updatedAt: nowMorning.toISOString(),
+  };
+  const afterDrink = computeHydrationPace(
+    baseProfile,
+    [],
+    [morningDrink],
+    2500,
+    300,
+    nowMorning,
+    false
+  );
+  assert.equal(afterDrink.inMorningBoostWindow, false);
+});
+

@@ -214,14 +214,16 @@ export const SleepView: React.FC<{
                 <h2 className="text-2xl sm:text-3xl font-bold tracking-tight">
                   {sleepEval.lastNightShortfallMin >= 30
                     ? `You slept ${formatDuration(sleepEval.lastNightShortfallMin)} less last night`
-                    : todaySummary
-                      ? `Today's rest: ${formatDuration(todaySummary.totalDurationMin)}${todaySummary.sessions.length > 1 ? ` (${todaySummary.sessions.length} sleeps)` : ''}`
-                      : learnedSleep.hasEnoughData
-                        ? `Averaging ${formatDuration(learnedSleep.avgDurationMin)} per night`
-                        : 'Ready to track tonight or a nap'}
+                    : sleepEval.verdict !== 'on-track' && sleepEval.verdict !== 'insufficient-data'
+                      ? sleepEval.headline
+                      : todaySummary
+                        ? `Today's rest: ${formatDuration(todaySummary.totalDurationMin)}${todaySummary.sessions.length > 1 ? ` (${todaySummary.sessions.length} sleeps)` : ''}`
+                        : learnedSleep.hasEnoughData
+                          ? `Averaging ${formatDuration(learnedSleep.avgDurationMin)} per night`
+                          : 'Ready to track tonight or a nap'}
                 </h2>
                 <p className="text-sm text-indigo-100 mt-1">
-                  {todaySummary && sleepEval.lastNightShortfallMin >= 30
+                  {todaySummary && (sleepEval.lastNightShortfallMin >= 30 || sleepEval.verdict === 'needs-improvement')
                     ? `Today's logged total: ${formatDuration(todaySummary.totalDurationMin)} · `
                     : ''}
                   Target wake-up: {formatTimeShort(snapshot.profile.wakeTime)} · Stop drinking cutoff at {formatTimeShort(cutoffStatus.cutoffTimeFormatted)}
@@ -391,6 +393,13 @@ export const SleepView: React.FC<{
                       <span className="font-mono-tabular text-base font-bold text-slate-900 dark:text-white">
                         ±{formatDuration(sleepEval.bedtimeSpreadMin / 2)}
                       </span>
+                      {sleepEval.bedtimeDriftDirection && sleepEval.bedtimeDriftDirection !== 'steady' && (
+                        <span className="block text-[10px] font-medium text-amber-600 dark:text-amber-400 capitalize">
+                          {sleepEval.bedtimeDriftDirection === 'irregular'
+                            ? 'Irregular timing'
+                            : `Shifted ${sleepEval.bedtimeDriftDirection}`}
+                        </span>
+                      )}
                     </div>
                     <div>
                       <span className="text-[11px] text-slate-500 dark:text-slate-400 block">
@@ -608,7 +617,7 @@ export const SleepView: React.FC<{
 
               <div className="rounded-xl bg-slate-50 dark:bg-slate-800/50 px-3.5 py-2.5 flex items-center justify-between text-xs">
                 <span className="text-slate-500 dark:text-slate-400">
-                  {forgotPreview.bedTimeISO.slice(0, 10) === forgotPreview.wakeTimeISO.slice(0, 10)
+                  {toDateKey(new Date(forgotPreview.bedTimeISO)) === toDateKey(new Date(forgotPreview.wakeTimeISO))
                     ? 'Same-day nap / rest'
                     : 'Overnight sleep'}
                 </span>
@@ -797,7 +806,7 @@ export const SleepView: React.FC<{
 
               <div className="rounded-xl bg-indigo-50/70 dark:bg-indigo-950/40 border border-indigo-200/70 dark:border-indigo-900/60 px-3.5 py-2.5 flex items-center justify-between text-xs">
                 <span className="text-slate-600 dark:text-slate-300">
-                  {manualPreview.bedTimeISO.slice(0, 10) === manualPreview.wakeTimeISO.slice(0, 10)
+                  {toDateKey(new Date(manualPreview.bedTimeISO)) === toDateKey(new Date(manualPreview.wakeTimeISO))
                     ? 'Same-day nap / rest'
                     : 'Overnight sleep'}
                 </span>

@@ -238,8 +238,10 @@ export interface SleepEvaluation {
   lastNightShortfallMin: number; // >0 means slept less than target
   avgDurationMin: number;
   avgSleepDebtMin: number;
-  bedtimeSpreadMin: number;
+  bedtimeSpreadMin: number; // 2 * bedtime std-dev so +/- display equals true SD drift
   wakeSpreadMin: number;
   targetHitRatePct: number;
+  bedtimeDriftDirection?: 'steady' | 'later' | 'earlier' | 'irregular';
+  latestBedtimeShiftMin?: number;
   recommendations: string[];
 }

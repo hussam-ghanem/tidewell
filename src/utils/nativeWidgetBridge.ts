@@ -42,6 +42,12 @@ export interface NativeReminderSchedulePayload {
   bedMin: number;
 }
 
+export interface NativeNotificationDiagnostics {
+  notificationsGranted: boolean;
+  canScheduleExactAlarms: boolean;
+  ignoringBatteryOptimizations: boolean;
+}
+
 interface NativeTidewellWidgetPlugin {
   syncState(payload: NativeWidgetSyncPayload): Promise<void>;
   scheduleReminders?: (payload: NativeReminderSchedulePayload) => Promise<void>;
@@ -51,6 +57,14 @@ interface NativeTidewellWidgetPlugin {
   getNativeLocation?: () => Promise<{latitude: number; longitude: number}>;
   requestNotificationPermission?: () => Promise<{status: 'granted' | 'denied'}>;
   showNotification?: (payload: {title: string; body: string}) => Promise<void>;
+  exportBackup?: (payload: {
+    fileName: string;
+    jsonContent: string;
+    preferShare?: boolean;
+  }) => Promise<{saved: boolean; mode: 'downloads' | 'share'; fileName: string}>;
+  getNotificationDiagnostics?: () => Promise<NativeNotificationDiagnostics>;
+  openExactAlarmSettings?: () => Promise<void>;
+  openBatterySettings?: () => Promise<void>;
 }
 
 export function isNativeAndroidApp(): boolean {
@@ -141,5 +155,45 @@ export async function showNativeAndroidNotification(title: string, body: string)
     return true;
   } catch {
     return false;
+  }
+}
+
+export async function exportNativeAndroidBackup(
+  fileName: string,
+  jsonContent: string,
+  preferShare = false
+): Promise<{saved: boolean; mode: 'downloads' | 'share'; fileName: string} | null> {
+  const plugin = getNativePlugin();
+  if (!plugin?.exportBackup) return null;
+  return plugin.exportBackup({fileName, jsonContent, preferShare});
+}
+
+export async function getNativeNotificationDiagnostics(): Promise<NativeNotificationDiagnostics | null> {
+  const plugin = getNativePlugin();
+  if (!plugin?.getNotificationDiagnostics) return null;
+  try {
+    return await plugin.getNotificationDiagnostics();
+  } catch {
+    return null;
+  }
+}
+
+export async function openNativeExactAlarmSettings(): Promise<void> {
+  const plugin = getNativePlugin();
+  if (!plugin?.openExactAlarmSettings) return;
+  try {
+    await plugin.openExactAlarmSettings();
+  } catch {
+    // Ignore fallback failure
+  }
+}
+
+export async function openNativeBatterySettings(): Promise<void> {
+  const plugin = getNativePlugin();
+  if (!plugin?.openBatterySettings) return;
+  try {
+    await plugin.openBatterySettings();
+  } catch {
+    // Ignore fallback failure
   }
 }

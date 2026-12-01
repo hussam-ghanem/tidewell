@@ -293,11 +293,13 @@ public final class TidewellWidgetStore {
         if (cups.length == 0) return;
         int safeIdx = Math.max(0, Math.min(cupIndex, cups.length - 1));
         appendPendingCupLog(context, cups[safeIdx]);
+        TidewellAlarmScheduler.onWaterLoggedFromWidget(context);
     }
 
     public static synchronized void recordDefaultCupTap(Context context) {
         CupItem cup = readDefaultCup(context);
         appendPendingCupLog(context, cup);
+        TidewellAlarmScheduler.onWaterLoggedFromWidget(context);
     }
 
     public static synchronized JSONArray consumePendingLogs(Context context) {

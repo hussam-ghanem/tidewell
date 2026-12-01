@@ -71,6 +71,8 @@ const requiredPermissions = [
   'android.permission.VIBRATE',
   'android.permission.RECEIVE_BOOT_COMPLETED',
   'android.permission.WAKE_LOCK',
+  'android.permission.SCHEDULE_EXACT_ALARM',
+  'android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS',
 ];
 
 const missingPerms = requiredPermissions.filter((perm) => !manifest.includes(perm));

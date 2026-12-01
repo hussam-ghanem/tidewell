@@ -2,15 +2,22 @@ package com.tidewell.app;
 
 import android.Manifest;
 import android.annotation.SuppressLint;
+import android.content.ContentResolver;
+import android.content.ContentValues;
 import android.content.Context;
+import android.content.Intent;
 import android.location.Location;
 import android.location.LocationListener;
 import android.location.LocationManager;
+import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.CancellationSignal;
+import android.os.Environment;
 import android.os.Handler;
 import android.os.Looper;
+import android.provider.MediaStore;
+import android.provider.Settings;
 import com.getcapacitor.JSArray;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.PermissionState;
@@ -20,6 +27,8 @@ import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
 import com.getcapacitor.annotation.Permission;
 import com.getcapacitor.annotation.PermissionCallback;
+import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
 import org.json.JSONArray;
 
 @CapacitorPlugin(
@@ -363,5 +372,151 @@ public class TidewellWidgetPlugin extends Plugin {
                 true
         );
         call.resolve();
+    }
+
+    @PluginMethod
+    public void exportBackup(PluginCall call) {
+        Context context = getContext();
+        if (context == null) {
+            call.reject("Context unavailable");
+            return;
+        }
+
+        String fileName = call.getString("fileName", "tidewell-backup.json");
+        String jsonContent = call.getString("jsonContent", "{}");
+        boolean forceShare = Boolean.TRUE.equals(call.getBoolean("preferShare", false));
+
+        if (!forceShare && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            try {
+                ContentResolver resolver = context.getContentResolver();
+                ContentValues values = new ContentValues();
+                values.put(MediaStore.Downloads.DISPLAY_NAME, fileName);
+                values.put(MediaStore.Downloads.MIME_TYPE, "application/json");
+                values.put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS);
+
+                Uri uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values);
+                if (uri != null) {
+                    try (OutputStream out = resolver.openOutputStream(uri)) {
+                        if (out != null) {
+                            out.write(jsonContent.getBytes(StandardCharsets.UTF_8));
+                            out.flush();
+                            JSObject res = new JSObject();
+                            res.put("saved", true);
+                            res.put("mode", "downloads");
+                            res.put("fileName", fileName);
+                            call.resolve(res);
+                            return;
+                        }
+                    }
+                }
+            } catch (Exception ignored) {
+                // Fall back cleanly to Android share sheet below
+            }
+        }
+
+        try {
+            Intent sendIntent = new Intent(Intent.ACTION_SEND);
+            sendIntent.setType("text/plain");
+            sendIntent.putExtra(Intent.EXTRA_SUBJECT, fileName);
+            sendIntent.putExtra(Intent.EXTRA_TEXT, jsonContent);
+            Intent chooser = Intent.createChooser(sendIntent, "Save or Share Tidewell Backup");
+            chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            context.startActivity(chooser);
+
+            JSObject res = new JSObject();
+            res.put("saved", true);
+            res.put("mode", "share");
+            res.put("fileName", fileName);
+            call.resolve(res);
+        } catch (Exception e) {
+            call.reject("Could not export backup on this device");
+        }
+    }
+
+    @PluginMethod
+    public void getNotificationDiagnostics(PluginCall call) {
+        Context context = getContext();
+        JSObject res = new JSObject();
+        if (context == null) {
+            res.put("notificationsGranted", false);
+            res.put("canScheduleExactAlarms", false);
+            res.put("ignoringBatteryOptimizations", false);
+            call.resolve(res);
+            return;
+        }
+
+        boolean notifGranted = Build.VERSION.SDK_INT < 33
+                || getPermissionState("notifications") == PermissionState.GRANTED;
+        boolean exactAllowed = TidewellAlarmScheduler.canScheduleExactAlarms(context);
+        boolean batteryUnrestricted = TidewellAlarmScheduler.isIgnoringBatteryOptimizations(context);
+
+        res.put("notificationsGranted", notifGranted);
+        res.put("canScheduleExactAlarms", exactAllowed);
+        res.put("ignoringBatteryOptimizations", batteryUnrestricted);
+        call.resolve(res);
+    }
+
+    @PluginMethod
+    public void openExactAlarmSettings(PluginCall call) {
+        Context context = getContext();
+        if (context == null) {
+            call.resolve();
+            return;
+        }
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            try {
+                Intent i = new Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM);
+                i.setData(Uri.parse("package:" + context.getPackageName()));
+                i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                context.startActivity(i);
+                call.resolve();
+                return;
+            } catch (Exception ignored) {
+            }
+        }
+        openAppDetailsFallback(context);
+        call.resolve();
+    }
+
+    @PluginMethod
+    public void openBatterySettings(PluginCall call) {
+        Context context = getContext();
+        if (context == null) {
+            call.resolve();
+            return;
+        }
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            try {
+                Intent i = new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS);
+                i.setData(Uri.parse("package:" + context.getPackageName()));
+                i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                context.startActivity(i);
+                call.resolve();
+                return;
+            } catch (Exception ignored) {
+            }
+            try {
+                Intent i = new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS);
+                i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                context.startActivity(i);
+                call.resolve();
+                return;
+            } catch (Exception ignored) {
+            }
+        }
+        openAppDetailsFallback(context);
+        call.resolve();
+    }
+
+    private void openAppDetailsFallback(Context context) {
+        try {
+            Intent i = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS);
+            i.setData(Uri.parse("package:" + context.getPackageName()));
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            context.startActivity(i);
+        } catch (Exception ignored) {
+        }
     }
 }

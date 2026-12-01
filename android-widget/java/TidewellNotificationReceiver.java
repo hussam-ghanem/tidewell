@@ -13,7 +13,8 @@ import android.os.Build;
 import androidx.core.content.ContextCompat;
 
 public class TidewellNotificationReceiver extends BroadcastReceiver {
-    public static final String CHANNEL_ID = "tidewell_reminders";
+    public static final String CHANNEL_ID_SOUND = "tidewell_reminders_v2";
+    public static final String CHANNEL_ID_SILENT = "tidewell_reminders_silent_v2";
     private static final int NOTIF_ID_HYDRATION = 8001;
     private static final int NOTIF_ID_CUTOFF = 8002;
 
@@ -124,14 +125,18 @@ public class TidewellNotificationReceiver extends BroadcastReceiver {
         NotificationManager nm = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
         if (nm == null) return;
 
+        String channelId = withSound ? CHANNEL_ID_SOUND : CHANNEL_ID_SILENT;
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             NotificationChannel channel = new NotificationChannel(
-                    CHANNEL_ID,
-                    "Hydration Reminders",
+                    channelId,
+                    withSound ? "Hydration Reminders" : "Hydration Reminders (Silent)",
                     NotificationManager.IMPORTANCE_HIGH
             );
             channel.setDescription("Smart hydration nudges and bedtime fluid cutoff alerts");
             channel.enableVibration(true);
+            if (!withSound) {
+                channel.setSound(null, null);
+            }
             nm.createNotificationChannel(channel);
         }
 
@@ -147,7 +152,7 @@ public class TidewellNotificationReceiver extends BroadcastReceiver {
                 : android.R.drawable.ic_popup_reminder;
 
         Notification.Builder builder = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
-                ? new Notification.Builder(context, CHANNEL_ID)
+                ? new Notification.Builder(context, channelId)
                 : new Notification.Builder(context);
 
         builder.setSmallIcon(iconRes)
@@ -155,6 +160,9 @@ public class TidewellNotificationReceiver extends BroadcastReceiver {
                 .setContentText(body)
                 .setStyle(new Notification.BigTextStyle().bigText(body))
                 .setAutoCancel(true)
+                .setOnlyAlertOnce(false)
+                .setWhen(System.currentTimeMillis())
+                .setShowWhen(true)
                 .setContentIntent(pendingIntent);
 
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
@@ -166,6 +174,8 @@ public class TidewellNotificationReceiver extends BroadcastReceiver {
             }
         }
 
+        // Cancel existing notification with same ID so Xiaomi/HyperOS re-alerts & wakes banner cleanly
+        nm.cancel(notificationId);
         nm.notify(notificationId, builder.build());
     }
 }
