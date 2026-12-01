@@ -87,9 +87,10 @@ const circleReceiverXml = `
         <receiver
             android:name=".TidewellCircleWidgetProvider"
             android:exported="true"
-            android:label="Tidewell Circle (2x2)">
+            android:label="Tidewell Circle (3x3)">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="com.tidewell.app.ACTION_WIDGET_LOG_CIRCLE_DEFAULT" />
             </intent-filter>
             <meta-data
                 android:name="android.appwidget.provider"
@@ -104,6 +105,7 @@ const receiversBlock = `
             android:label="Tidewell Hydration (4x2)">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="com.tidewell.app.ACTION_WIDGET_LOG_RICH" />
             </intent-filter>
             <meta-data
                 android:name="android.appwidget.provider"
@@ -116,6 +118,7 @@ const receiversBlock = `
             android:label="Tidewell Quick Bar (4x1)">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="com.tidewell.app.ACTION_WIDGET_LOG_COMPACT" />
             </intent-filter>
             <meta-data
                 android:name="android.appwidget.provider"
@@ -128,6 +131,9 @@ ${circleReceiverXml}
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+                <action android:name="android.intent.action.TIME_SET" />
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+                <action android:name="android.intent.action.DATE_CHANGED" />
             </intent-filter>
         </receiver>
 `;
@@ -137,11 +143,36 @@ if (!manifest.includes('TidewellWidgetProvider')) {
 } else {
   if (!manifest.includes('TidewellCircleWidgetProvider')) {
     manifest = manifest.replace('</application>', `${circleReceiverXml}\n    </application>`);
+  } else {
+    manifest = manifest.replace('android:label="Tidewell Circle (2x2)"', 'android:label="Tidewell Circle (3x3)"');
+  }
+  if (!manifest.includes('ACTION_WIDGET_LOG_RICH')) {
+    manifest = manifest.replace(
+      /(android:name="\.TidewellWidgetProvider"[\s\S]*?<intent-filter>)/,
+      '$1\n                <action android:name="com.tidewell.app.ACTION_WIDGET_LOG_RICH" />'
+    );
+  }
+  if (!manifest.includes('ACTION_WIDGET_LOG_COMPACT')) {
+    manifest = manifest.replace(
+      /(android:name="\.TidewellCompactWidgetProvider"[\s\S]*?<intent-filter>)/,
+      '$1\n                <action android:name="com.tidewell.app.ACTION_WIDGET_LOG_COMPACT" />'
+    );
+  }
+  if (!manifest.includes('ACTION_WIDGET_LOG_CIRCLE_DEFAULT')) {
+    manifest = manifest.replace(
+      /(android:name="\.TidewellCircleWidgetProvider"[\s\S]*?<intent-filter>)/,
+      '$1\n                <action android:name="com.tidewell.app.ACTION_WIDGET_LOG_CIRCLE_DEFAULT" />'
+    );
   }
   if (!manifest.includes('TidewellNotificationReceiver')) {
     manifest = manifest.replace(
       '</application>',
-      `\n        <receiver\n            android:name=".TidewellNotificationReceiver"\n            android:exported="false">\n            <intent-filter>\n                <action android:name="android.intent.action.BOOT_COMPLETED" />\n                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />\n            </intent-filter>\n        </receiver>\n    </application>`
+      `\n        <receiver\n            android:name=".TidewellNotificationReceiver"\n            android:exported="false">\n            <intent-filter>\n                <action android:name="android.intent.action.BOOT_COMPLETED" />\n                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />\n                <action android:name="android.intent.action.TIME_SET" />\n                <action android:name="android.intent.action.TIMEZONE_CHANGED" />\n                <action android:name="android.intent.action.DATE_CHANGED" />\n            </intent-filter>\n        </receiver>\n    </application>`
+    );
+  } else if (!manifest.includes('android.intent.action.TIME_SET')) {
+    manifest = manifest.replace(
+      /(android:name="\.TidewellNotificationReceiver"[\s\S]*?<intent-filter>)/,
+      '$1\n                <action android:name="android.intent.action.TIME_SET" />\n                <action android:name="android.intent.action.TIMEZONE_CHANGED" />\n                <action android:name="android.intent.action.DATE_CHANGED" />'
     );
   }
 }

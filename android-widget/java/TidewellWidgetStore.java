@@ -282,7 +282,7 @@ public final class TidewellWidgetStore {
                     .putLong(KEY_LAST_MS, nowMs)
                     .putString(KEY_LAST_DRINK, cup.drinkName)
                     .putString(KEY_PENDING_LOGS, pending.toString())
-                    .apply();
+                    .commit();
         } catch (Exception ignored) {
         }
     }
@@ -305,7 +305,7 @@ public final class TidewellWidgetStore {
     public static synchronized JSONArray consumePendingLogs(Context context) {
         SharedPreferences p = prefs(context);
         String raw = p.getString(KEY_PENDING_LOGS, "[]");
-        p.edit().putString(KEY_PENDING_LOGS, "[]").apply();
+        p.edit().putString(KEY_PENDING_LOGS, "[]").commit();
         try {
             return new JSONArray(raw);
         } catch (Exception e) {

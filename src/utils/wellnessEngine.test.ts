@@ -12,6 +12,7 @@ import {
   summarizeSleepByDay,
 } from './wellnessEngine';
 import {HydrationLog, SleepSession, UserProfile} from '../types/wellness';
+import {createTrailingDebouncer} from './debouncer';
 
 const baseProfile: UserProfile = {
   sex: 'male',
@@ -232,4 +233,32 @@ test('morning rehydration window closes immediately after logging a drink past w
   );
   assert.equal(afterDrink.inMorningBoostWindow, false);
 });
+
+test('createTrailingDebouncer coalesces rapid calls and supports synchronous flush and cancel', async () => {
+  const flushed: number[] = [];
+  const debouncer = createTrailingDebouncer<number>(40, (v) => flushed.push(v));
+
+  debouncer.schedule(10);
+  debouncer.schedule(20);
+  debouncer.schedule(30);
+  assert.equal(debouncer.hasPending(), true);
+  assert.deepEqual(flushed, []);
+
+  // Synchronous flush commits immediately without waiting for timer
+  debouncer.flush();
+  assert.equal(debouncer.hasPending(), false);
+  assert.deepEqual(flushed, [30]);
+
+  // Cancel drops queued updates cleanly
+  debouncer.schedule(99);
+  debouncer.cancel();
+  assert.equal(debouncer.hasPending(), false);
+
+  // Scheduled call fires once after delay with latest value
+  debouncer.schedule(45);
+  debouncer.schedule(55);
+  await new Promise((r) => setTimeout(r, 70));
+  assert.deepEqual(flushed, [30, 55]);
+});
+
 

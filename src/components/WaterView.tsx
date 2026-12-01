@@ -240,7 +240,7 @@ export const WaterView: React.FC<WaterViewProps> = ({onOpenSettings}) => {
                   </p>
                 </div>
 
-                <div className="grid grid-cols-2 gap-3 rounded-2xl bg-white/10 backdrop-blur-sm p-3.5 text-left">
+                <div className="grid grid-cols-2 gap-3 rounded-2xl bg-white/10 backdrop-blur-none p-3.5 text-left">
                   <div>
                     <span className="text-[11px] text-sky-100/80 block">Daily Target</span>
                     <span className="font-mono-tabular text-sm font-bold text-white">
@@ -456,7 +456,7 @@ export const WaterView: React.FC<WaterViewProps> = ({onOpenSettings}) => {
             initial={{opacity: 0}}
             animate={{opacity: 1}}
             exit={{opacity: 0}}
-            className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/55 backdrop-blur-sm p-0 sm:p-4"
+            className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/55 backdrop-blur-none p-0 sm:p-4"
           >
             <motion.div
               initial={{y: 36, opacity: 0, scale: 0.98}}
@@ -585,7 +585,7 @@ export const WaterView: React.FC<WaterViewProps> = ({onOpenSettings}) => {
             initial={{opacity: 0}}
             animate={{opacity: 1}}
             exit={{opacity: 0}}
-            className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/55 backdrop-blur-sm p-0 sm:p-4"
+            className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/55 backdrop-blur-none p-0 sm:p-4"
           >
             <motion.div
               initial={{y: 36, opacity: 0, scale: 0.98}}

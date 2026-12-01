@@ -44,21 +44,29 @@ public class TidewellCompactWidgetProvider extends AppWidgetProvider {
     @Override
     public void onReceive(Context context, Intent intent) {
         super.onReceive(context, intent);
-        if (ACTION_LOG_CUP.equals(intent.getAction())) {
-            int cupIndex = intent.getIntExtra(EXTRA_CUP_INDEX, 0);
-            TidewellWidgetStore.recordCupTap(context, cupIndex);
-            updateAll(context);
-            TidewellWidgetProvider.updateAll(context);
-            TidewellCircleWidgetProvider.updateAll(context);
+        if (context == null || intent == null) return;
+        try {
+            if (ACTION_LOG_CUP.equals(intent.getAction())) {
+                int cupIndex = intent.getIntExtra(EXTRA_CUP_INDEX, 0);
+                TidewellWidgetStore.recordCupTap(context, cupIndex);
+                updateAll(context);
+                TidewellWidgetProvider.updateAll(context);
+                TidewellCircleWidgetProvider.updateAll(context);
+            }
+        } catch (Throwable ignored) {
         }
     }
 
     public static void updateAll(Context context) {
-        AppWidgetManager manager = AppWidgetManager.getInstance(context);
-        ComponentName component = new ComponentName(context, TidewellCompactWidgetProvider.class);
-        int[] ids = manager.getAppWidgetIds(component);
-        for (int id : ids) {
-            updateWidget(context, manager, id);
+        try {
+            AppWidgetManager manager = AppWidgetManager.getInstance(context);
+            if (manager == null) return;
+            ComponentName component = new ComponentName(context, TidewellCompactWidgetProvider.class);
+            int[] ids = manager.getAppWidgetIds(component);
+            for (int id : ids) {
+                updateWidget(context, manager, id);
+            }
+        } catch (Throwable ignored) {
         }
     }
 
@@ -106,6 +114,7 @@ public class TidewellCompactWidgetProvider extends AppWidgetProvider {
                 logIntent.setAction(ACTION_LOG_CUP);
                 logIntent.setData(Uri.parse("tidewell://compact-log/" + i));
                 logIntent.putExtra(EXTRA_CUP_INDEX, i);
+                logIntent.addFlags(Intent.FLAG_RECEIVER_FOREGROUND | Intent.FLAG_INCLUDE_STOPPED_PACKAGES);
                 PendingIntent logPending = PendingIntent.getBroadcast(
                         context,
                         200 + i,

@@ -69,7 +69,7 @@ const AppShell: React.FC = () => {
   return (
     <div className="min-h-screen flex flex-col bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100">
       {/* Top Bar */}
-      <header className="sticky top-0 z-30 pt-[env(safe-area-inset-top)] bg-white/85 dark:bg-slate-900/85 backdrop-blur-lg border-b border-slate-200/80 dark:border-slate-800">
+      <header className="sticky top-0 z-30 pt-[env(safe-area-inset-top)] bg-white/95 dark:bg-slate-900/95 border-b border-slate-200/80 dark:border-slate-800">
         <div className="max-w-6xl mx-auto px-4 sm:px-6 h-13 flex items-center justify-between gap-4">
           <button
             onClick={() => {
@@ -126,38 +126,35 @@ const AppShell: React.FC = () => {
 
       {/* Main Workspace */}
       <main className="flex-1 w-full max-w-6xl mx-auto px-4 sm:px-6 pt-4 pb-[calc(5.25rem+env(safe-area-inset-bottom))] md:pb-12">
-        <AnimatePresence mode="wait">
-          <motion.div
-            key={activeTab}
-            initial={{opacity: 0, y: 14, scale: 0.99}}
-            animate={{opacity: 1, y: 0, scale: 1}}
-            exit={{opacity: 0, y: -10}}
-            transition={{duration: 0.24, ease: [0.16, 1, 0.3, 1]}}
-          >
-            {activeTab === 'home' && (
-              <HomeView
-                onNavigate={setActiveTab}
-                onOpenSettings={(tab) => setSettingsSection(tab ?? 'profile')}
-              />
-            )}
-            {activeTab === 'water' && (
-              <WaterView
-                onOpenSettings={(tab) => setSettingsSection(tab ?? 'profile')}
-              />
-            )}
-            {activeTab === 'sleep' && (
-              <SleepView onOpenSettings={(tab) => setSettingsSection(tab ?? 'reminders')} />
-            )}
-            {activeTab === 'workouts' && <WorkoutsView />}
-            {activeTab === 'stats' && <StatsView />}
-          </motion.div>
-        </AnimatePresence>
+        <motion.div
+          key={activeTab}
+          initial={{opacity: 0, y: 8}}
+          animate={{opacity: 1, y: 0}}
+          transition={{duration: 0.14, ease: [0.16, 1, 0.3, 1]}}
+        >
+          {activeTab === 'home' && (
+            <HomeView
+              onNavigate={setActiveTab}
+              onOpenSettings={(tab) => setSettingsSection(tab ?? 'profile')}
+            />
+          )}
+          {activeTab === 'water' && (
+            <WaterView
+              onOpenSettings={(tab) => setSettingsSection(tab ?? 'profile')}
+            />
+          )}
+          {activeTab === 'sleep' && (
+            <SleepView onOpenSettings={(tab) => setSettingsSection(tab ?? 'reminders')} />
+          )}
+          {activeTab === 'workouts' && <WorkoutsView />}
+          {activeTab === 'stats' && <StatsView />}
+        </motion.div>
       </main>
 
       {/* Mobile Fixed Bottom Navigation Bar */}
       <nav
         aria-label="Mobile Navigation"
-        className="md:hidden fixed bottom-0 left-0 right-0 z-40 pb-[env(safe-area-inset-bottom)] bg-white/95 dark:bg-slate-900/95 backdrop-blur-lg border-t border-slate-200 dark:border-slate-800"
+        className="md:hidden fixed bottom-0 left-0 right-0 z-40 pb-[env(safe-area-inset-bottom)] bg-white dark:bg-slate-900 border-t border-slate-200 dark:border-slate-800"
       >
         <div className="grid grid-cols-6 h-16 items-center">
           {mobileNavItems.map((item) => {

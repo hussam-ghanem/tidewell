@@ -35,7 +35,7 @@ export const PWAInstallButton: React.FC<{compact?: boolean}> = ({compact = false
         </button>
 
         {showIOSGuide && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm p-4">
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4">
             <div className="w-full max-w-sm rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 shadow-xl">
               <h3 className="text-lg font-semibold text-slate-900 dark:text-white">
                 Install Tidewell

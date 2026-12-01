@@ -279,7 +279,7 @@ export const HomeView: React.FC<HomeViewProps> = ({onNavigate, onOpenSettings}) 
         >
           <div className="flex items-start justify-between gap-3">
             <div className="flex items-center gap-3">
-              <div className="w-12 h-12 rounded-2xl bg-white/15 backdrop-blur-sm flex items-center justify-center shrink-0">
+              <div className="w-12 h-12 rounded-2xl bg-white/15 flex items-center justify-center shrink-0">
                 <Droplet className="w-6 h-6 text-white" />
               </div>
               <div>
@@ -358,7 +358,7 @@ export const HomeView: React.FC<HomeViewProps> = ({onNavigate, onOpenSettings}) 
         >
           <div className="flex items-start justify-between gap-3">
             <div className="flex items-center gap-3">
-              <div className="w-12 h-12 rounded-2xl bg-white/15 backdrop-blur-sm text-white flex items-center justify-center shrink-0">
+              <div className="w-12 h-12 rounded-2xl bg-white/15 text-white flex items-center justify-center shrink-0">
                 <Moon className="w-6 h-6" />
               </div>
               <div>
@@ -434,7 +434,7 @@ export const HomeView: React.FC<HomeViewProps> = ({onNavigate, onOpenSettings}) 
         >
           <div className="flex items-start justify-between gap-3">
             <div className="flex items-center gap-3">
-              <div className="w-12 h-12 rounded-2xl bg-white/15 backdrop-blur-sm text-white flex items-center justify-center shrink-0">
+              <div className="w-12 h-12 rounded-2xl bg-white/15 text-white flex items-center justify-center shrink-0">
                 <Dumbbell className="w-6 h-6" />
               </div>
               <div>

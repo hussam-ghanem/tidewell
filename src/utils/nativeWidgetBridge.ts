@@ -65,6 +65,7 @@ interface NativeTidewellWidgetPlugin {
   getNotificationDiagnostics?: () => Promise<NativeNotificationDiagnostics>;
   openExactAlarmSettings?: () => Promise<void>;
   openBatterySettings?: () => Promise<void>;
+  openAutostartSettings?: () => Promise<void>;
 }
 
 export function isNativeAndroidApp(): boolean {
@@ -193,6 +194,16 @@ export async function openNativeBatterySettings(): Promise<void> {
   if (!plugin?.openBatterySettings) return;
   try {
     await plugin.openBatterySettings();
+  } catch {
+    // Ignore fallback failure
+  }
+}
+
+export async function openNativeAutostartSettings(): Promise<void> {
+  const plugin = getNativePlugin();
+  if (!plugin?.openAutostartSettings) return;
+  try {
+    await plugin.openAutostartSettings();
   } catch {
     // Ignore fallback failure
   }

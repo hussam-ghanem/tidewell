@@ -2,6 +2,7 @@ package com.tidewell.app;
 
 import android.Manifest;
 import android.annotation.SuppressLint;
+import android.content.ComponentName;
 import android.content.ContentResolver;
 import android.content.ContentValues;
 import android.content.Context;
@@ -487,6 +488,22 @@ public class TidewellWidgetPlugin extends Plugin {
             return;
         }
 
+        // Try Xiaomi MIUI / HyperOS per-app Battery Saver screen ("No restrictions") first
+        try {
+            Intent miuiPower = new Intent();
+            miuiPower.setComponent(new ComponentName(
+                    "com.miui.powerkeeper",
+                    "com.miui.powerkeeper.ui.HiddenAppsConfigActivity"
+            ));
+            miuiPower.putExtra("package_name", context.getPackageName());
+            miuiPower.putExtra("package_label", "Tidewell");
+            miuiPower.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            context.startActivity(miuiPower);
+            call.resolve();
+            return;
+        } catch (Exception ignored) {
+        }
+
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
             try {
                 Intent i = new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS);
@@ -506,6 +523,38 @@ public class TidewellWidgetPlugin extends Plugin {
             } catch (Exception ignored) {
             }
         }
+        openAppDetailsFallback(context);
+        call.resolve();
+    }
+
+    @PluginMethod
+    public void openAutostartSettings(PluginCall call) {
+        Context context = getContext();
+        if (context == null) {
+            call.resolve();
+            return;
+        }
+
+        // Try Xiaomi MIUI / HyperOS Autostart manager first
+        Intent[] candidates = new Intent[]{
+                new Intent("miui.intent.action.OP_AUTO_START").addCategory(Intent.CATEGORY_DEFAULT),
+                new Intent().setComponent(new ComponentName(
+                        "com.miui.securitycenter",
+                        "com.miui.permcenter.autostart.AutoStartManagementActivity"
+                )),
+        };
+
+        for (Intent candidate : candidates) {
+            try {
+                candidate.putExtra("packageName", context.getPackageName());
+                candidate.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                context.startActivity(candidate);
+                call.resolve();
+                return;
+            } catch (Exception ignored) {
+            }
+        }
+
         openAppDetailsFallback(context);
         call.resolve();
     }

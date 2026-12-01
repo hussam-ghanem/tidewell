@@ -3,70 +3,155 @@
     android:id="@+id/circle_widget_root"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@drawable/widget_circle_card_bg"
+    android:background="@android:color/transparent"
     android:gravity="center"
-    android:orientation="vertical"
-    android:padding="10dp">
+    android:orientation="horizontal"
+    android:padding="2dp">
 
-    <!-- Top status block (intake + cutoff + last log): tap to open Tidewell -->
+    <!-- Left transparent spacer: keeps 1x1 left side completely transparent on 3x3+ grids -->
+    <FrameLayout
+        android:id="@+id/circle_spacer_left"
+        android:layout_width="0dp"
+        android:layout_height="match_parent"
+        android:layout_weight="1"
+        android:background="@android:color/transparent" />
+
+    <!-- Center 1x1 Circle Stage: dead-center horizontally & vertically -->
     <LinearLayout
-        android:id="@+id/circle_header_area"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:clickable="true"
-        android:focusable="true"
-        android:gravity="center_horizontal"
+        android:id="@+id/circle_center_stage"
+        android:layout_width="wrap_content"
+        android:layout_height="match_parent"
+        android:background="@android:color/transparent"
+        android:gravity="center"
         android:orientation="vertical"
-        android:paddingStart="2dp"
-        android:paddingEnd="2dp">
+        android:paddingTop="2dp"
+        android:paddingBottom="2dp">
 
+        <!-- Top frosted status chip (intake + cutoff): tap to open Tidewell -->
         <LinearLayout
-            android:layout_width="match_parent"
+            android:id="@+id/circle_header_area"
+            android:layout_width="wrap_content"
             android:layout_height="wrap_content"
+            android:layout_gravity="center_horizontal"
+            android:background="@drawable/widget_circle_chip_bg"
+            android:clickable="true"
+            android:focusable="true"
             android:gravity="center"
-            android:orientation="horizontal">
+            android:orientation="vertical"
+            android:paddingStart="9dp"
+            android:paddingTop="3dp"
+            android:paddingEnd="9dp"
+            android:paddingBottom="3dp">
 
             <TextView
                 android:id="@+id/txt_circle_intake"
-                android:layout_width="0dp"
+                android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_weight="1"
                 android:ellipsize="end"
+                android:gravity="center"
                 android:includeFontPadding="false"
                 android:maxLines="1"
+                android:maxWidth="108dp"
                 android:text="0/2500 ml"
                 android:textColor="#0F172A"
-                android:textSize="10.5sp"
+                android:textSize="10sp"
                 android:textStyle="bold" />
 
             <TextView
                 android:id="@+id/txt_circle_cutoff_badge"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginStart="6dp"
+                android:layout_marginTop="2dp"
+                android:ellipsize="end"
+                android:gravity="center"
                 android:includeFontPadding="false"
                 android:maxLines="1"
-                android:paddingStart="6dp"
-                android:paddingTop="2dp"
-                android:paddingEnd="6dp"
-                android:paddingBottom="2dp"
+                android:maxWidth="108dp"
+                android:paddingStart="4dp"
+                android:paddingTop="1dp"
+                android:paddingEnd="4dp"
+                android:paddingBottom="1dp"
                 android:text="Cutoff 10:00 PM"
                 android:textColor="#475569"
+                android:textSize="8.5sp"
+                android:textStyle="bold" />
+        </LinearLayout>
+
+        <!-- Center 1x1 Circle Progress Orb: 1-tap Default Cup Log -->
+        <FrameLayout
+            android:id="@+id/btn_circle_ring_log"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="center_horizontal"
+            android:layout_marginTop="4dp"
+            android:layout_marginBottom="4dp"
+            android:background="@android:color/transparent"
+            android:clickable="true"
+            android:focusable="true">
+
+            <ImageView
+                android:id="@+id/img_circle_gauge"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_gravity="center"
+                android:contentDescription="Hydration circular progress gauge"
+                android:scaleType="fitCenter" />
+        </FrameLayout>
+
+        <!-- Bottom Default Cup Action Pill -->
+        <LinearLayout
+            android:id="@+id/btn_circle_pill_log"
+            android:layout_width="wrap_content"
+            android:layout_height="24dp"
+            android:layout_gravity="center_horizontal"
+            android:background="@drawable/widget_circle_pill_bg"
+            android:clickable="true"
+            android:focusable="true"
+            android:gravity="center"
+            android:orientation="horizontal"
+            android:paddingStart="10dp"
+            android:paddingEnd="10dp">
+
+            <ImageView
+                android:id="@+id/img_circle_cup_icon"
+                android:layout_width="11dp"
+                android:layout_height="11dp"
+                android:layout_marginEnd="4dp"
+                android:contentDescription="Default cup icon"
+                android:src="@drawable/ic_widget_droplet" />
+
+            <TextView
+                android:id="@+id/txt_circle_cup_action"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:ellipsize="end"
+                android:includeFontPadding="false"
+                android:maxLines="1"
+                android:maxWidth="96dp"
+                android:text="+250 ml · Glass"
+                android:textColor="#FFFFFF"
                 android:textSize="9.5sp"
                 android:textStyle="bold" />
         </LinearLayout>
 
+        <!-- Last Log Frosted Chip -->
         <LinearLayout
+            android:id="@+id/circle_last_log_chip"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_gravity="center_horizontal"
-            android:layout_marginTop="2dp"
+            android:layout_marginTop="3dp"
+            android:background="@drawable/widget_circle_chip_bg"
             android:gravity="center"
-            android:orientation="horizontal">
+            android:orientation="horizontal"
+            android:paddingStart="7dp"
+            android:paddingTop="2dp"
+            android:paddingEnd="7dp"
+            android:paddingBottom="2dp">
 
             <ImageView
-                android:layout_width="9dp"
-                android:layout_height="9dp"
+                android:layout_width="8dp"
+                android:layout_height="8dp"
                 android:layout_marginEnd="3dp"
                 android:contentDescription="Last log time"
                 android:src="@drawable/ic_widget_clock"
@@ -80,61 +165,18 @@
                 android:gravity="center"
                 android:includeFontPadding="false"
                 android:maxLines="1"
+                android:maxWidth="100dp"
                 android:text="Last: None today"
                 android:textColor="#475569"
-                android:textSize="9.5sp" />
+                android:textSize="8.5sp" />
         </LinearLayout>
     </LinearLayout>
 
-    <!-- Center Circle Progress Ring: 1-tap Default Cup Log, dead-center horizontally & vertically -->
+    <!-- Right transparent spacer: keeps 1x1 right side completely transparent on 3x3+ grids -->
     <FrameLayout
-        android:id="@+id/btn_circle_ring_log"
-        android:layout_width="match_parent"
-        android:layout_height="0dp"
-        android:layout_marginTop="4dp"
-        android:layout_marginBottom="4dp"
-        android:layout_weight="1">
-
-        <ImageView
-            android:id="@+id/img_circle_gauge"
-            android:layout_width="match_parent"
-            android:layout_height="match_parent"
-            android:layout_gravity="center"
-            android:contentDescription="Hydration circular progress gauge"
-            android:scaleType="fitCenter" />
-    </FrameLayout>
-
-    <!-- Bottom Default Cup Action Pill (centered & proportioned cleanly even when resized wide) -->
-    <LinearLayout
-        android:id="@+id/btn_circle_pill_log"
-        android:layout_width="wrap_content"
-        android:layout_height="28dp"
-        android:layout_gravity="center_horizontal"
-        android:background="@drawable/widget_circle_pill_bg"
-        android:gravity="center"
-        android:minWidth="128dp"
-        android:orientation="horizontal"
-        android:paddingStart="14dp"
-        android:paddingEnd="14dp">
-
-        <ImageView
-            android:id="@+id/img_circle_cup_icon"
-            android:layout_width="12dp"
-            android:layout_height="12dp"
-            android:layout_marginEnd="5dp"
-            android:contentDescription="Default cup icon"
-            android:src="@drawable/ic_widget_droplet" />
-
-        <TextView
-            android:id="@+id/txt_circle_cup_action"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:ellipsize="end"
-            android:includeFontPadding="false"
-            android:maxLines="1"
-            android:text="+250 ml · Glass"
-            android:textColor="#FFFFFF"
-            android:textSize="10.5sp"
-            android:textStyle="bold" />
-    </LinearLayout>
+        android:id="@+id/circle_spacer_right"
+        android:layout_width="0dp"
+        android:layout_height="match_parent"
+        android:layout_weight="1"
+        android:background="@android:color/transparent" />
 </LinearLayout>

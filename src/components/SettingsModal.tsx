@@ -1,4 +1,4 @@
-import React, {useEffect, useRef, useState} from 'react';
+import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {
   AlertTriangle,
   Bell,
@@ -56,10 +56,12 @@ import {
   getNativeNotificationDiagnostics,
   isNativeAndroidApp,
   NativeNotificationDiagnostics,
+  openNativeAutostartSettings,
   openNativeBatterySettings,
   openNativeExactAlarmSettings,
 } from '../utils/nativeWidgetBridge';
 import {LocalSyncAdapter} from '../utils/syncAdapter';
+import {createTrailingDebouncer} from '../utils/debouncer';
 import {DrinkIcon} from './DrinkIcon';
 import {PWAInstallButton} from './PWAInstallBanner';
 
@@ -138,7 +140,7 @@ export const SettingsModal: React.FC<{
   const [cityResults, setCityResults] = useState<GeocodingResult[]>([]);
   const [searchingCity, setSearchingCity] = useState(false);
 
-  // Profile & Reminder Numeric Inputs
+  // Profile & Reminder Numeric Inputs + Volume Slider (local state + debounced commits for 60/120fps typing)
   const [weightInput, setWeightInput] = useState<string>(String(snapshot.profile.weight));
   const [manualGoalInput, setManualGoalInput] = useState<string>(
     snapshot.profile.manualWaterGoalMl
@@ -150,6 +152,9 @@ export const SettingsModal: React.FC<{
   );
   const [cutoffMinInput, setCutoffMinInput] = useState<string>(
     String(snapshot.profile.preSleepCutoffMin)
+  );
+  const [volumeDraft, setVolumeDraft] = useState<number>(
+    snapshot.reminders.soundVolume ?? 0.85
   );
 
   // Add & Edit Cup State
@@ -165,8 +170,84 @@ export const SettingsModal: React.FC<{
   const [editCupColor, setEditCupColor] = useState('#0284C7');
 
   const unit = snapshot.profile.volumeUnit;
-  const calc = computeBaseWaterGoalMl(snapshot.profile, snapshot.weatherCache);
-  const syncMeta = LocalSyncAdapter.getSyncMetadata(snapshot);
+  const calc = useMemo(
+    () => computeBaseWaterGoalMl(snapshot.profile, snapshot.weatherCache),
+    [snapshot.profile, snapshot.weatherCache]
+  );
+  const syncMeta = useMemo(
+    () => LocalSyncAdapter.getSyncMetadata(snapshot),
+    [
+      snapshot.hydrationLogs.length,
+      snapshot.sleepSessions.length,
+      snapshot.workouts.length,
+      snapshot.lastLocalSaveAt,
+    ]
+  );
+
+  const weightDebouncerRef = useRef(
+    createTrailingDebouncer<number>(260, (val) => updateProfile({weight: val}))
+  );
+  const goalDebouncerRef = useRef(
+    createTrailingDebouncer<number | null>(260, (val) => updateProfile({manualWaterGoalMl: val}))
+  );
+  const intervalDebouncerRef = useRef(
+    createTrailingDebouncer<number>(260, (val) => updateReminders({intervalMin: val}))
+  );
+  const cutoffDebouncerRef = useRef(
+    createTrailingDebouncer<number>(260, (val) => updateProfile({preSleepCutoffMin: val}))
+  );
+  const volumeDebouncerRef = useRef(
+    createTrailingDebouncer<number>(220, (val) => updateReminders({soundVolume: val}))
+  );
+
+  const flushAllDrafts = useCallback(() => {
+    weightDebouncerRef.current.flush();
+    goalDebouncerRef.current.flush();
+    intervalDebouncerRef.current.flush();
+    cutoffDebouncerRef.current.flush();
+    volumeDebouncerRef.current.flush();
+  }, []);
+
+  useEffect(() => () => flushAllDrafts(), [flushAllDrafts]);
+
+  const handleCloseModal = useCallback(() => {
+    flushAllDrafts();
+    onClose();
+  }, [flushAllDrafts, onClose]);
+
+  useEffect(() => {
+    if (!weightDebouncerRef.current.hasPending()) {
+      setWeightInput(String(snapshot.profile.weight));
+    }
+  }, [snapshot.profile.weight]);
+
+  useEffect(() => {
+    if (!goalDebouncerRef.current.hasPending()) {
+      setManualGoalInput(
+        snapshot.profile.manualWaterGoalMl
+          ? mlToDisplay(snapshot.profile.manualWaterGoalMl, snapshot.profile.volumeUnit, false)
+          : ''
+      );
+    }
+  }, [snapshot.profile.manualWaterGoalMl, snapshot.profile.volumeUnit]);
+
+  useEffect(() => {
+    if (!intervalDebouncerRef.current.hasPending()) {
+      setIntervalInput(String(snapshot.reminders.intervalMin));
+    }
+  }, [snapshot.reminders.intervalMin]);
+
+  useEffect(() => {
+    if (!cutoffDebouncerRef.current.hasPending()) {
+      setCutoffMinInput(String(snapshot.profile.preSleepCutoffMin));
+    }
+  }, [snapshot.profile.preSleepCutoffMin]);
+
+  useEffect(() => {
+    if (!volumeDebouncerRef.current.hasPending()) {
+      setVolumeDraft(snapshot.reminders.soundVolume ?? 0.85);
+    }
+  }, [snapshot.reminders.soundVolume]);
 
   const notifyStatus = (msg: string, tone: 'info' | 'success' | 'warn' = 'info') => {
     setStatusMsg(msg);
@@ -394,10 +475,10 @@ export const SettingsModal: React.FC<{
     label: string;
     icon: React.ComponentType<{className?: string}>;
   }> = [
-    {id: 'profile', label: 'Body & Weather', icon: User},
+    {id: 'profile', label: 'Body & Heat', icon: User},
     {id: 'drinks', label: 'Cups', icon: Droplet},
     {id: 'reminders', label: 'Reminders', icon: Bell},
-    {id: 'backup', label: 'Backup & Data', icon: Database},
+    {id: 'backup', label: 'Backup', icon: Database},
   ];
 
   return (
@@ -405,16 +486,21 @@ export const SettingsModal: React.FC<{
       initial={{opacity: 0}}
       animate={{opacity: 1}}
       exit={{opacity: 0}}
-      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-950/60 backdrop-blur-sm p-0 sm:p-4"
+      transition={{duration: 0.14}}
+      onClick={(e) => {
+        if (e.target === e.currentTarget) handleCloseModal();
+      }}
+      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-950/65 p-0 sm:p-4"
     >
       <motion.div
         role="dialog"
         aria-modal="true"
         aria-label="Settings"
-        initial={{opacity: 0, y: 24, scale: 0.98}}
-        animate={{opacity: 1, y: 0, scale: 1}}
-        transition={{duration: 0.22, ease: [0.16, 1, 0.3, 1]}}
-        className="w-full sm:max-w-2xl rounded-t-[28px] sm:rounded-[28px] bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 shadow-2xl max-h-[92vh] flex flex-col overflow-hidden"
+        initial={{opacity: 0, y: 14}}
+        animate={{opacity: 1, y: 0}}
+        exit={{opacity: 0, y: 10}}
+        transition={{duration: 0.16, ease: [0.16, 1, 0.3, 1]}}
+        className="w-full sm:max-w-2xl rounded-t-[28px] sm:rounded-[28px] bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 shadow-xl max-h-[92vh] flex flex-col overflow-hidden"
       >
         {/* Top Header */}
         <div className="bg-white dark:bg-slate-900 px-5 sm:px-6 pt-4 pb-3 border-b border-slate-200/80 dark:border-slate-800">
@@ -429,7 +515,7 @@ export const SettingsModal: React.FC<{
             </div>
             <button
               type="button"
-              onClick={onClose}
+              onClick={handleCloseModal}
               aria-label="Close settings"
               className="p-2 rounded-xl text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 min-h-[40px] min-w-[40px] flex items-center justify-center transition"
             >
@@ -694,14 +780,17 @@ export const SettingsModal: React.FC<{
                           setWeightInput(e.target.value);
                           const num = parseFloat(e.target.value);
                           if (Number.isFinite(num) && num >= 25 && num <= 400) {
-                            updateProfile({weight: num});
+                            weightDebouncerRef.current.schedule(num);
                           }
                         }}
                         onBlur={() => {
                           const num = parseFloat(weightInput);
                           const safe = Number.isFinite(num) ? Math.min(400, Math.max(25, num)) : 70;
+                          weightDebouncerRef.current.cancel();
                           setWeightInput(String(safe));
-                          updateProfile({weight: safe});
+                          if (safe !== snapshot.profile.weight) {
+                            updateProfile({weight: safe});
+                          }
                         }}
                         className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2.5 text-sm font-mono-tabular text-slate-900 dark:text-white"
                       />
@@ -749,13 +838,16 @@ export const SettingsModal: React.FC<{
                       setManualGoalInput(e.target.value);
                       const raw = e.target.value.trim();
                       if (!raw) {
-                        updateProfile({manualWaterGoalMl: null});
+                        goalDebouncerRef.current.schedule(null);
                         return;
                       }
                       const v = parseFloat(raw);
                       if (Number.isFinite(v) && v > 0) {
-                        updateProfile({manualWaterGoalMl: displayToMl(v, unit)});
+                        goalDebouncerRef.current.schedule(displayToMl(v, unit));
                       }
+                    }}
+                    onBlur={() => {
+                      goalDebouncerRef.current.flush();
                     }}
                     className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2.5 text-sm font-mono-tabular text-slate-900 dark:text-white"
                   />
@@ -1120,14 +1212,17 @@ export const SettingsModal: React.FC<{
                             setIntervalInput(e.target.value);
                             const n = parseInt(e.target.value, 10);
                             if (Number.isFinite(n) && n >= 5 && n <= 360) {
-                              updateReminders({intervalMin: n});
+                              intervalDebouncerRef.current.schedule(n);
                             }
                           }}
                           onBlur={() => {
                             const n = parseInt(intervalInput, 10);
                             const safe = Number.isFinite(n) ? Math.min(360, Math.max(5, n)) : 60;
+                            intervalDebouncerRef.current.cancel();
                             setIntervalInput(String(safe));
-                            updateReminders({intervalMin: safe});
+                            if (safe !== snapshot.reminders.intervalMin) {
+                              updateReminders({intervalMin: safe});
+                            }
                           }}
                           className="w-20 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2 text-sm font-mono-tabular font-semibold text-slate-900 dark:text-white"
                         />
@@ -1139,6 +1234,7 @@ export const SettingsModal: React.FC<{
                             type="button"
                             key={m}
                             onClick={() => {
+                              intervalDebouncerRef.current.cancel();
                               setIntervalInput(String(m));
                               updateReminders({intervalMin: m});
                             }}
@@ -1206,14 +1302,17 @@ export const SettingsModal: React.FC<{
                         setCutoffMinInput(e.target.value);
                         const n = parseInt(e.target.value, 10);
                         if (Number.isFinite(n) && n >= 5 && n <= 240) {
-                          updateProfile({preSleepCutoffMin: n});
+                          cutoffDebouncerRef.current.schedule(n);
                         }
                       }}
                       onBlur={() => {
                         const n = parseInt(cutoffMinInput, 10);
                         const safe = Number.isFinite(n) ? Math.min(240, Math.max(5, n)) : 60;
+                        cutoffDebouncerRef.current.cancel();
                         setCutoffMinInput(String(safe));
-                        updateProfile({preSleepCutoffMin: safe});
+                        if (safe !== snapshot.profile.preSleepCutoffMin) {
+                          updateProfile({preSleepCutoffMin: safe});
+                        }
                       }}
                       className="w-20 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-2.5 py-1.5 text-xs font-mono-tabular font-semibold text-slate-900 dark:text-white"
                     />
@@ -1225,6 +1324,7 @@ export const SettingsModal: React.FC<{
                         type="button"
                         key={m}
                         onClick={() => {
+                          cutoffDebouncerRef.current.cancel();
                           setCutoffMinInput(String(m));
                           updateProfile({preSleepCutoffMin: m});
                         }}
@@ -1298,7 +1398,7 @@ export const SettingsModal: React.FC<{
                         Volume
                       </span>
                       <span className="font-mono-tabular font-semibold text-slate-900 dark:text-white">
-                        {Math.round((snapshot.reminders.soundVolume ?? 0.85) * 100)}%
+                        {Math.round(volumeDraft * 100)}%
                       </span>
                     </div>
                     <input
@@ -1306,8 +1406,14 @@ export const SettingsModal: React.FC<{
                       min={0.2}
                       max={1}
                       step={0.05}
-                      value={snapshot.reminders.soundVolume ?? 0.85}
-                      onChange={(e) => updateReminders({soundVolume: Number(e.target.value)})}
+                      value={volumeDraft}
+                      onChange={(e) => {
+                        const v = Number(e.target.value);
+                        setVolumeDraft(v);
+                        volumeDebouncerRef.current.schedule(v);
+                      }}
+                      onPointerUp={() => volumeDebouncerRef.current.flush()}
+                      onBlur={() => volumeDebouncerRef.current.flush()}
                       className="w-full accent-sky-600 cursor-pointer"
                     />
                   </div>
@@ -1397,57 +1503,64 @@ export const SettingsModal: React.FC<{
                       Turn Off
                     </button>
                   )}
-                  <button
-                    type="button"
-                    onClick={() => {
-                      testCutoffAlert();
-                      onClose();
-                    }}
-                    className="px-4 py-2.5 rounded-xl border border-indigo-200 dark:border-indigo-800 text-xs font-medium text-indigo-700 dark:text-indigo-300 hover:bg-indigo-50 dark:hover:bg-indigo-950/50 min-h-[42px]"
-                  >
-                    Preview Cutoff
-                  </button>
-                </div>
-
-                <p className="text-xs text-slate-500 dark:text-slate-400">
-                  {snapshot.reminders.browserNotificationsEnabled
-                    ? `Scheduled outside the app: every ${snapshot.reminders.intervalMin}m and bedtime cutoff at ${formatTimeShort(cutoffStatus.cutoffTimeFormatted)}.`
-                    : 'Turn on push notifications to receive hydration nudges and bedtime cutoff alerts even when closed.'}
-                </p>
-
-                {isNative && (
-                  <div className="pt-3 border-t border-slate-100 dark:border-slate-800 space-y-2.5">
-                    <div className="text-xs font-semibold text-slate-800 dark:text-slate-200">
-                      Background Delivery Check (Android / Xiaomi)
-                    </div>
-                    <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
-                      On Xiaomi (MIUI / HyperOS), Battery Saver stops background alarms after the first notification unless Battery Saver is set to <strong>No restrictions</strong> and Alarms &amp; Reminders is allowed.
-                    </p>
-                    <div className="flex flex-wrap gap-2">
-                      <button
-                        type="button"
-                        onClick={() => void openNativeBatterySettings()}
-                        className="px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800"
-                      >
-                        {nativeDiag?.ignoringBatteryOptimizations
-                          ? 'Battery: Unrestricted ✓'
-                          : 'Set Battery: No Restrictions'}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => void openNativeExactAlarmSettings()}
-                        className="px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800"
-                      >
-                        {nativeDiag?.canScheduleExactAlarms
-                          ? 'Exact Alarms: Allowed ✓'
-                          : 'Allow Exact Alarms'}
-                      </button>
-                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        testCutoffAlert();
+                        handleCloseModal();
+                      }}
+                      className="px-4 py-2.5 rounded-xl border border-indigo-200 dark:border-indigo-800 text-xs font-medium text-indigo-700 dark:text-indigo-300 hover:bg-indigo-50 dark:hover:bg-indigo-950/50 min-h-[42px]"
+                    >
+                      Preview Cutoff
+                    </button>
                   </div>
-                )}
-              </section>
-            </div>
-          )}
+
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                    {snapshot.reminders.browserNotificationsEnabled
+                      ? `Scheduled outside the app: every ${snapshot.reminders.intervalMin}m and bedtime cutoff at ${formatTimeShort(cutoffStatus.cutoffTimeFormatted)}.`
+                      : 'Turn on push notifications to receive hydration nudges and bedtime cutoff alerts even when closed.'}
+                  </p>
+
+                  {isNative && (
+                    <div className="pt-3 border-t border-slate-100 dark:border-slate-800 space-y-2.5">
+                      <div className="text-xs font-semibold text-slate-800 dark:text-slate-200">
+                        Background Widgets &amp; Alarms (Android / Xiaomi)
+                      </div>
+                      <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
+                        On Xiaomi (MIUI / HyperOS), closing the app from Recents stops home widgets and alarms unless <strong>Autostart</strong> is ON, <strong>Battery Saver</strong> is <strong>No restrictions</strong>, and <strong>Exact Alarms</strong> are allowed.
+                      </p>
+                      <div className="flex flex-wrap gap-2">
+                        <button
+                          type="button"
+                          onClick={() => void openNativeAutostartSettings()}
+                          className="px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800"
+                        >
+                          Allow Autostart
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void openNativeBatterySettings()}
+                          className="px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800"
+                        >
+                          {nativeDiag?.ignoringBatteryOptimizations
+                            ? 'Battery: Unrestricted ✓'
+                            : 'Set Battery: No Restrictions'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void openNativeExactAlarmSettings()}
+                          className="px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800"
+                        >
+                          {nativeDiag?.canScheduleExactAlarms
+                            ? 'Exact Alarms: Allowed ✓'
+                            : 'Allow Exact Alarms'}
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </section>
+              </div>
+            )}
 
           {/* 4. BACKUP, SYNC & RESET */}
           {section === 'backup' && (
@@ -1581,6 +1694,11 @@ export const SettingsModal: React.FC<{
                           type="button"
                           onClick={() => {
                             resetAllData();
+                            setWeightInput('74');
+                            setManualGoalInput('');
+                            setIntervalInput('75');
+                            setCutoffMinInput('60');
+                            setVolumeDraft(0.85);
                             setConfirmReset(false);
                             notifyStatus('All local records have been erased.', 'info');
                           }}

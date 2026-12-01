@@ -25,8 +25,14 @@ public class TidewellNotificationReceiver extends BroadcastReceiver {
         if (action == null) return;
 
         if (Intent.ACTION_BOOT_COMPLETED.equals(action)
-                || Intent.ACTION_MY_PACKAGE_REPLACED.equals(action)) {
+                || Intent.ACTION_MY_PACKAGE_REPLACED.equals(action)
+                || Intent.ACTION_TIME_CHANGED.equals(action)
+                || Intent.ACTION_TIMEZONE_CHANGED.equals(action)
+                || Intent.ACTION_DATE_CHANGED.equals(action)) {
             TidewellAlarmScheduler.rescheduleAll(context);
+            TidewellWidgetProvider.updateAll(context);
+            TidewellCompactWidgetProvider.updateAll(context);
+            TidewellCircleWidgetProvider.updateAll(context);
             return;
         }
 

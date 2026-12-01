@@ -117,7 +117,7 @@ public final class TidewellAlarmScheduler {
     }
 
     public static synchronized void setNextHydrationDueMs(Context context, long dueMs) {
-        prefs(context).edit().putLong(KEY_NEXT_REMINDER_DUE_MS, dueMs).apply();
+        prefs(context).edit().putLong(KEY_NEXT_REMINDER_DUE_MS, dueMs).commit();
         rescheduleAll(context);
     }
 
@@ -151,7 +151,7 @@ public final class TidewellAlarmScheduler {
             }
 
             if (storedDueMs != triggerAt) {
-                p.edit().putLong(KEY_NEXT_REMINDER_DUE_MS, triggerAt).apply();
+                p.edit().putLong(KEY_NEXT_REMINDER_DUE_MS, triggerAt).commit();
             }
             scheduleAlarm(context, REQ_HYDRATION, ACTION_HYDRATION_REMINDER, triggerAt);
         } else {
@@ -226,6 +226,7 @@ public final class TidewellAlarmScheduler {
     private static PendingIntent alarmPendingIntent(Context context, int requestCode, String action) {
         Intent intent = new Intent(context, TidewellNotificationReceiver.class);
         intent.setAction(action);
+        intent.addFlags(Intent.FLAG_RECEIVER_FOREGROUND | Intent.FLAG_INCLUDE_STOPPED_PACKAGES);
         int flags = Build.VERSION.SDK_INT >= Build.VERSION_CODES.M
                 ? PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
                 : PendingIntent.FLAG_UPDATE_CURRENT;

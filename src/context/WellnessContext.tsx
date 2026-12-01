@@ -49,6 +49,7 @@ import {
   scheduleNativeReminders,
   syncWidgetStateToNative,
 } from '../utils/nativeWidgetBridge';
+import {createTrailingDebouncer} from '../utils/debouncer';
 
 interface ToastState {
   id: string;
@@ -139,9 +140,30 @@ export const WellnessProvider: React.FC<{children: React.ReactNode}> = ({childre
   const [manualTestCutoff, setManualTestCutoff] = useState(false);
   const [weatherLoading, setWeatherLoading] = useState(false);
   const [weatherError, setWeatherError] = useState<string | null>(null);
+  const [widgetDrainReady, setWidgetDrainReady] = useState<boolean>(() => !isNativeAndroidApp());
 
   const toastTimerRef = useRef<number | null>(null);
   const cutoffNotifiedKeyRef = useRef<string | null>(null);
+  const lastWidgetSyncSignatureRef = useRef<string>('');
+  const lastReminderSignatureRef = useRef<string>('');
+
+  const saveDebouncerRef = useRef(
+    createTrailingDebouncer<WellnessSnapshot>(280, (nextSnap) => {
+      LocalSyncAdapter.saveSnapshot(nextSnap);
+    })
+  );
+
+  const widgetSyncDebouncerRef = useRef(
+    createTrailingDebouncer<Parameters<typeof syncWidgetStateToNative>[0]>(220, (payload) => {
+      void syncWidgetStateToNative(payload);
+    })
+  );
+
+  const reminderSyncDebouncerRef = useRef(
+    createTrailingDebouncer<Parameters<typeof scheduleNativeReminders>[0]>(220, (payload) => {
+      void scheduleNativeReminders(payload);
+    })
+  );
 
   useEffect(() => {
     const root = document.documentElement;
@@ -153,11 +175,33 @@ export const WellnessProvider: React.FC<{children: React.ReactNode}> = ({childre
   }, [snapshot.theme]);
 
   useEffect(() => {
-    LocalSyncAdapter.saveSnapshot(snapshot);
+    saveDebouncerRef.current.schedule(snapshot);
   }, [snapshot]);
 
   useEffect(() => {
-    const id = window.setInterval(() => setNow(new Date()), 15_000);
+    const flushAllPending = () => {
+      saveDebouncerRef.current.flush();
+      widgetSyncDebouncerRef.current.flush();
+      reminderSyncDebouncerRef.current.flush();
+    };
+    const onVisibilityHide = () => {
+      if (document.visibilityState === 'hidden') {
+        flushAllPending();
+      }
+    };
+    window.addEventListener('pagehide', flushAllPending);
+    window.addEventListener('beforeunload', flushAllPending);
+    document.addEventListener('visibilitychange', onVisibilityHide);
+    return () => {
+      window.removeEventListener('pagehide', flushAllPending);
+      window.removeEventListener('beforeunload', flushAllPending);
+      document.removeEventListener('visibilitychange', onVisibilityHide);
+      flushAllPending();
+    };
+  }, []);
+
+  useEffect(() => {
+    const id = window.setInterval(() => setNow(new Date()), 30_000);
     return () => window.clearInterval(id);
   }, []);
 
@@ -182,38 +226,42 @@ export const WellnessProvider: React.FC<{children: React.ReactNode}> = ({childre
   }, []);
 
   const syncPendingFromWidget = useCallback(async () => {
-    const pending = await drainPendingWidgetLogsFromNative();
-    if (pending.length === 0) return;
+    try {
+      const pending = await drainPendingWidgetLogsFromNative();
+      if (pending.length === 0) return;
 
-    const ts = new Date().toISOString();
-    const currentToday = toDateKey(new Date());
+      const ts = new Date().toISOString();
+      const currentToday = toDateKey(new Date());
 
-    setSnapshot((prev) => {
-      const existingIds = new Set(prev.hydrationLogs.map((l) => l.id));
-      const fresh = pending.filter((l) => !existingIds.has(l.id));
-      if (fresh.length === 0) return prev;
-      const hasTodayLog = fresh.some((l) => l.dateKey === currentToday);
-      return {
-        ...prev,
-        hydrationLogs: [...fresh, ...prev.hydrationLogs],
-        reminders: hasTodayLog
-          ? {...prev.reminders, lastReminderSentAt: ts, updatedAt: ts}
-          : prev.reminders,
-        lastLocalSaveAt: ts,
-      };
-    });
+      setSnapshot((prev) => {
+        const existingIds = new Set(prev.hydrationLogs.map((l) => l.id));
+        const fresh = pending.filter((l) => !existingIds.has(l.id));
+        if (fresh.length === 0) return prev;
+        const hasTodayLog = fresh.some((l) => l.dateKey === currentToday);
+        return {
+          ...prev,
+          hydrationLogs: [...fresh, ...prev.hydrationLogs],
+          reminders: hasTodayLog
+            ? {...prev.reminders, lastReminderSentAt: ts, updatedAt: ts}
+            : prev.reminders,
+          lastLocalSaveAt: ts,
+        };
+      });
 
-    showToast(
-      `Synced ${pending.length} ${pending.length === 1 ? 'drink' : 'drinks'} from home widget`
-    );
+      showToast(
+        `Synced ${pending.length} ${pending.length === 1 ? 'drink' : 'drinks'} from home widget`
+      );
+    } finally {
+      setWidgetDrainReady(true);
+    }
   }, [showToast]);
 
   useEffect(() => {
-    syncPendingFromWidget();
+    void syncPendingFromWidget();
     const onResume = () => {
       if (document.visibilityState === 'visible') {
         setNow(new Date());
-        syncPendingFromWidget();
+        void syncPendingFromWidget();
       }
     };
     window.addEventListener('focus', onResume);
@@ -438,8 +486,10 @@ export const WellnessProvider: React.FC<{children: React.ReactNode}> = ({childre
     manualTestCutoff ||
     (snapshot.reminders.cutoffAlertEnabled && cutoffStatus.isCutoffActive);
 
-  // Keep native Android Home Screen Widgets synchronized offline
+  // Keep native Android Home Screen Widgets synchronized offline (debounced & post-drain)
   useEffect(() => {
+    if (!widgetDrainReady || !isNativeAndroidApp()) return;
+
     const pinnedAll = snapshot.cups.filter((c) => c.pinnedToWidget);
     const pinnedCups = (pinnedAll.length > 0 ? pinnedAll : snapshot.cups)
       .slice(0, 4)
@@ -475,7 +525,7 @@ export const WellnessProvider: React.FC<{children: React.ReactNode}> = ({childre
       ? snapshot.drinks.find((d) => d.id === lastHydrationLog.drinkTypeId)
       : null;
 
-    syncWidgetStateToNative({
+    const payload = {
       todayDateKey: todayKey,
       todayIntakeMl,
       totalGoalMl,
@@ -486,8 +536,14 @@ export const WellnessProvider: React.FC<{children: React.ReactNode}> = ({childre
       cutoffTimeLabel: formatTimeShort(cutoffStatus.cutoffTimeFormatted),
       pinnedCupsJson: JSON.stringify(pinnedCups),
       defaultCupJson: defaultCupPayload ? JSON.stringify(defaultCupPayload) : undefined,
-    });
+    };
+
+    const sig = JSON.stringify(payload);
+    if (sig === lastWidgetSyncSignatureRef.current) return;
+    lastWidgetSyncSignatureRef.current = sig;
+    widgetSyncDebouncerRef.current.schedule(payload);
   }, [
+    widgetDrainReady,
     todayKey,
     todayIntakeMl,
     totalGoalMl,
@@ -643,8 +699,9 @@ export const WellnessProvider: React.FC<{children: React.ReactNode}> = ({childre
     showToast,
   ]);
 
-  // Sync native Android AlarmManager schedules for background reminders & bedtime cutoff outside the app
+  // Sync native Android AlarmManager schedules for background reminders & bedtime cutoff outside the app (debounced)
   useEffect(() => {
+    if (!isNativeAndroidApp()) return;
     const r = snapshot.reminders;
     const [cutH, cutM] = cutoffStatus.cutoffTimeFormatted.split(':').map((n) => parseInt(n, 10));
     const [wakeH, wakeM] = snapshot.profile.wakeTime.split(':').map((n) => parseInt(n, 10));
@@ -657,7 +714,7 @@ export const WellnessProvider: React.FC<{children: React.ReactNode}> = ({childre
     const baseMs = lastActivityMs > 0 ? lastActivityMs : Date.now();
     const nextDueMs = baseMs + effectiveIntervalMin * 60_000;
 
-    void scheduleNativeReminders({
+    const payload = {
       pushEnabled: Boolean(r.browserNotificationsEnabled),
       remindersEnabled: Boolean(r.enabled),
       cutoffEnabled: Boolean(r.cutoffAlertEnabled),
@@ -674,9 +731,23 @@ export const WellnessProvider: React.FC<{children: React.ReactNode}> = ({childre
       wakeMin: Number.isFinite(wakeM) ? wakeM : 0,
       bedHour: Number.isFinite(bedH) ? bedH : 23,
       bedMin: Number.isFinite(bedM) ? bedM : 0,
+    };
+
+    const sig = JSON.stringify({
+      ...payload,
+      lastActivityMs,
     });
+    if (sig === lastReminderSignatureRef.current) return;
+    lastReminderSignatureRef.current = sig;
+    reminderSyncDebouncerRef.current.schedule(payload);
   }, [
-    snapshot.reminders,
+    snapshot.reminders.browserNotificationsEnabled,
+    snapshot.reminders.enabled,
+    snapshot.reminders.cutoffAlertEnabled,
+    snapshot.reminders.respectSleepHours,
+    snapshot.reminders.soundEnabled,
+    snapshot.reminders.pausedUntilISO,
+    snapshot.reminders.lastReminderSentAt,
     snapshot.profile.wakeTime,
     snapshot.profile.preSleepCutoffMin,
     cutoffStatus.cutoffTimeFormatted,
@@ -1225,67 +1296,130 @@ export const WellnessProvider: React.FC<{children: React.ReactNode}> = ({childre
 
   const exportBackup = useCallback(() => LocalSyncAdapter.exportJson(snapshot), [snapshot]);
 
-  const value: WellnessContextValue = {
-    snapshot,
-    now,
-    todayKey,
-    todayLogs,
-    todayWorkouts,
-    todayIntakeMl,
-    baseGoalMl,
-    workoutBoostMl,
-    totalGoalMl,
-    lastHydrationLog,
-    defaultCup,
-    pace,
-    learnedSleep,
-    cutoffStatus,
-    showCutoffAlert,
-    isManualCutoffPreview: manualTestCutoff,
-    sleepEval,
-    streak,
-    workoutConsistency,
-    nextReminderInMin,
-    isReminderPaused,
-    weatherLoading,
-    weatherError,
-    toast,
-    dismissToast,
-    setTheme,
-    toggleTheme,
-    updateProfile,
-    updateReminders,
-    pauseReminders,
-    resumeReminders,
-    logDrink,
-    updateHydrationLog,
-    deleteHydrationLog,
-    startSleepTimer,
-    cancelSleepTimer,
-    finishSleepTimer,
-    quickLogLastNightSleep,
-    saveSleepSession,
-    deleteSleepSession,
-    quickMarkWorkedOutToday,
-    saveWorkout,
-    deleteWorkout,
-    saveDrinkType,
-    toggleArchiveDrink,
-    saveCupPreset,
-    deleteCupPreset,
-    setDefaultCup,
-    togglePinWidgetCup,
-    moveCupOrder,
-    resetDrinksAndCupsToDefaults,
-    detectGpsWeather,
-    setLocationAndFetchWeather,
-    refreshWeather,
-    testCutoffAlert,
-    stopCutoffPreview,
-    resetAllData,
-    importBackup,
-    exportBackup,
-  };
+  const value = useMemo<WellnessContextValue>(
+    () => ({
+      snapshot,
+      now,
+      todayKey,
+      todayLogs,
+      todayWorkouts,
+      todayIntakeMl,
+      baseGoalMl,
+      workoutBoostMl,
+      totalGoalMl,
+      lastHydrationLog,
+      defaultCup,
+      pace,
+      learnedSleep,
+      cutoffStatus,
+      showCutoffAlert,
+      isManualCutoffPreview: manualTestCutoff,
+      sleepEval,
+      streak,
+      workoutConsistency,
+      nextReminderInMin,
+      isReminderPaused,
+      weatherLoading,
+      weatherError,
+      toast,
+      dismissToast,
+      setTheme,
+      toggleTheme,
+      updateProfile,
+      updateReminders,
+      pauseReminders,
+      resumeReminders,
+      logDrink,
+      updateHydrationLog,
+      deleteHydrationLog,
+      startSleepTimer,
+      cancelSleepTimer,
+      finishSleepTimer,
+      quickLogLastNightSleep,
+      saveSleepSession,
+      deleteSleepSession,
+      quickMarkWorkedOutToday,
+      saveWorkout,
+      deleteWorkout,
+      saveDrinkType,
+      toggleArchiveDrink,
+      saveCupPreset,
+      deleteCupPreset,
+      setDefaultCup,
+      togglePinWidgetCup,
+      moveCupOrder,
+      resetDrinksAndCupsToDefaults,
+      detectGpsWeather,
+      setLocationAndFetchWeather,
+      refreshWeather,
+      testCutoffAlert,
+      stopCutoffPreview,
+      resetAllData,
+      importBackup,
+      exportBackup,
+    }),
+    [
+      snapshot,
+      now,
+      todayKey,
+      todayLogs,
+      todayWorkouts,
+      todayIntakeMl,
+      baseGoalMl,
+      workoutBoostMl,
+      totalGoalMl,
+      lastHydrationLog,
+      defaultCup,
+      pace,
+      learnedSleep,
+      cutoffStatus,
+      showCutoffAlert,
+      manualTestCutoff,
+      sleepEval,
+      streak,
+      workoutConsistency,
+      nextReminderInMin,
+      isReminderPaused,
+      weatherLoading,
+      weatherError,
+      toast,
+      dismissToast,
+      setTheme,
+      toggleTheme,
+      updateProfile,
+      updateReminders,
+      pauseReminders,
+      resumeReminders,
+      logDrink,
+      updateHydrationLog,
+      deleteHydrationLog,
+      startSleepTimer,
+      cancelSleepTimer,
+      finishSleepTimer,
+      quickLogLastNightSleep,
+      saveSleepSession,
+      deleteSleepSession,
+      quickMarkWorkedOutToday,
+      saveWorkout,
+      deleteWorkout,
+      saveDrinkType,
+      toggleArchiveDrink,
+      saveCupPreset,
+      deleteCupPreset,
+      setDefaultCup,
+      togglePinWidgetCup,
+      moveCupOrder,
+      resetDrinksAndCupsToDefaults,
+      detectGpsWeather,
+      setLocationAndFetchWeather,
+      refreshWeather,
+      testCutoffAlert,
+      stopCutoffPreview,
+      resetAllData,
+      importBackup,
+      exportBackup,
+    ]
+  );
 
   return <WellnessContext.Provider value={value}>{children}</WellnessContext.Provider>;
 };
