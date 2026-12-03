@@ -51,6 +51,17 @@ import org.json.JSONArray;
         }
 )
 public class TidewellWidgetPlugin extends Plugin {
+    private static volatile boolean atHomeRoot = true;
+
+    public static boolean isAtHomeRoot() {
+        return atHomeRoot;
+    }
+
+    @PluginMethod
+    public void setAtHomeRoot(PluginCall call) {
+        atHomeRoot = Boolean.TRUE.equals(call.getBoolean("atHomeRoot", true));
+        call.resolve();
+    }
 
     @PluginMethod
     public void syncState(PluginCall call) {
@@ -161,6 +172,8 @@ public class TidewellWidgetPlugin extends Plugin {
             jsArray.put(arr.opt(i));
         }
         result.put("logs", jsArray);
+        result.put("lastNativeHydrationSentMs", (double) TidewellAlarmScheduler.getLastNativeHydrationSentMs(context));
+        result.put("nextNativeHydrationDueMs", (double) TidewellAlarmScheduler.getNextHydrationDueMs(context));
         call.resolve(result);
     }
 

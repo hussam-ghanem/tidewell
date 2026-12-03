@@ -86,9 +86,10 @@ export const SleepView: React.FC<{
     () =>
       computeSleepCycleRecommendations(
         snapshot.profile.wakeTime,
-        sleepEval.recoveryNudgeMin ?? 0
+        sleepEval.recoveryNudgeMin ?? 0,
+        cutoffStatus.effectiveBedTimeHHmm
       ),
-    [snapshot.profile.wakeTime, sleepEval.recoveryNudgeMin]
+    [snapshot.profile.wakeTime, sleepEval.recoveryNudgeMin, cutoffStatus.effectiveBedTimeHHmm]
   );
 
   const activeSleepMinutes = snapshot.activeSleepStartISO
@@ -352,7 +353,7 @@ export const SleepView: React.FC<{
                 <BellOff className="w-4 h-4 text-indigo-500 shrink-0" />
                 <span>
                   {snapshot.reminders.cutoffAlertEnabled
-                    ? `Stop-drinking cutoff active ${snapshot.profile.preSleepCutoffMin} min before bedtime (${formatTimeShort(cutoffStatus.cutoffTimeFormatted)})`
+                    ? `Stop-drinking cutoff at ${formatTimeShort(cutoffStatus.cutoffTimeFormatted)} (${cutoffStatus.cutoffReason ?? `${snapshot.profile.preSleepCutoffMin} min before bedtime`})`
                     : `Bedtime cutoff alert is off (${snapshot.profile.preSleepCutoffMin} min before bedtime)`}
                 </span>
               </div>
@@ -399,7 +400,7 @@ export const SleepView: React.FC<{
                 </p>
 
                 {sleepEval.verdict !== 'insufficient-data' && (
-                  <div className="mt-4 pt-4 border-t border-slate-100 dark:border-slate-800 grid grid-cols-3 gap-3">
+                  <div className="mt-4 pt-4 border-t border-slate-100 dark:border-slate-800 grid grid-cols-2 sm:grid-cols-4 gap-3">
                     <div>
                       <span className="text-[11px] text-slate-500 dark:text-slate-400 block">
                         7-Day Avg
@@ -425,11 +426,62 @@ export const SleepView: React.FC<{
                     </div>
                     <div>
                       <span className="text-[11px] text-slate-500 dark:text-slate-400 block">
-                        Target Hit Rate
+                        Wake vs Goal
+                      </span>
+                      <span
+                        className={`font-mono-tabular text-base font-bold ${
+                          sleepEval.wakeAlignmentStatus === 'late'
+                            ? 'text-rose-600 dark:text-rose-400'
+                            : sleepEval.wakeAlignmentStatus === 'slightly-late'
+                              ? 'text-amber-600 dark:text-amber-400'
+                              : 'text-slate-900 dark:text-white'
+                        }`}
+                      >
+                        {typeof sleepEval.avgWakeShiftMin === 'number' && Math.abs(sleepEval.avgWakeShiftMin) >= 15
+                          ? `${sleepEval.avgWakeShiftMin > 0 ? '+' : '-'}${formatDuration(Math.abs(sleepEval.avgWakeShiftMin))}`
+                          : 'On target'}
+                      </span>
+                      <span className="block text-[10px] text-slate-500 dark:text-slate-400">
+                        Goal {formatTimeShort(snapshot.profile.wakeTime)}
+                      </span>
+                    </div>
+                    <div>
+                      <span className="text-[11px] text-slate-500 dark:text-slate-400 block">
+                        Regularity
                       </span>
                       <span className="font-mono-tabular text-base font-bold text-slate-900 dark:text-white">
-                        {sleepEval.targetHitRatePct}%
+                        {sleepEval.regularityScore}%
                       </span>
+                      <span className="block text-[10px] text-slate-500 dark:text-slate-400">
+                        {sleepEval.targetHitRatePct}% goal hit
+                      </span>
+                    </div>
+                  </div>
+                )}
+
+                {sleepEval.morningLightRange && sleepEval.windDownStartHHmm && (
+                  <div className="mt-4 grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <div className="rounded-xl bg-amber-50/70 dark:bg-amber-950/25 border border-amber-200/70 dark:border-amber-900/50 px-3 py-2 flex items-center gap-2.5 text-xs">
+                      <Sun className="w-4 h-4 text-amber-500 shrink-0" />
+                      <div>
+                        <span className="font-semibold text-slate-900 dark:text-white block">
+                          Morning Light Anchor
+                        </span>
+                        <span className="font-mono-tabular text-slate-600 dark:text-slate-300">
+                          {sleepEval.morningLightRange}
+                        </span>
+                      </div>
+                    </div>
+                    <div className="rounded-xl bg-indigo-50/70 dark:bg-indigo-950/30 border border-indigo-200/70 dark:border-indigo-900/50 px-3 py-2 flex items-center gap-2.5 text-xs">
+                      <Clock className="w-4 h-4 text-indigo-500 shrink-0" />
+                      <div>
+                        <span className="font-semibold text-slate-900 dark:text-white block">
+                          Dim Lights &amp; Wind-Down
+                        </span>
+                        <span className="font-mono-tabular text-slate-600 dark:text-slate-300">
+                          Start around {formatTimeShort(sleepEval.windDownStartHHmm)}
+                        </span>
+                      </div>
                     </div>
                   </div>
                 )}

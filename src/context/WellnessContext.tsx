@@ -43,10 +43,10 @@ import {
 } from '../utils/weatherService';
 import {playReminderSound, sendBrowserNotification} from '../utils/notifications';
 import {
-  drainPendingWidgetLogsFromNative,
-  getNativeAndroidLocation,
   isNativeAndroidApp,
+  getNativeAndroidLocation,
   scheduleNativeReminders,
+  syncPendingStateFromNative,
   syncWidgetStateToNative,
 } from '../utils/nativeWidgetBridge';
 import {createTrailingDebouncer} from '../utils/debouncer';
@@ -146,6 +146,7 @@ export const WellnessProvider: React.FC<{children: React.ReactNode}> = ({childre
   const [weatherLoading, setWeatherLoading] = useState(false);
   const [weatherError, setWeatherError] = useState<string | null>(null);
   const [widgetDrainReady, setWidgetDrainReady] = useState<boolean>(() => !isNativeAndroidApp());
+  const [nativeNextDueMs, setNativeNextDueMs] = useState<number>(0);
 
   const toastTimerRef = useRef<number | null>(null);
   const lastWidgetSyncSignatureRef = useRef<string>('');
@@ -231,30 +232,59 @@ export const WellnessProvider: React.FC<{children: React.ReactNode}> = ({childre
 
   const syncPendingFromWidget = useCallback(async () => {
     try {
-      const pending = await drainPendingWidgetLogsFromNative();
-      if (pending.length === 0) return;
+      const {logs: pending, lastNativeHydrationSentMs, nextNativeHydrationDueMs} =
+        await syncPendingStateFromNative();
+
+      if (nextNativeHydrationDueMs > Date.now()) {
+        setNativeNextDueMs(nextNativeHydrationDueMs);
+      }
+
+      if (pending.length === 0 && lastNativeHydrationSentMs <= 0) return;
 
       const ts = new Date().toISOString();
       const currentToday = toDateKey(new Date());
+      let addedCount = 0;
 
       setSnapshot((prev) => {
         const existingIds = new Set(prev.hydrationLogs.map((l) => l.id));
         const fresh = pending.filter((l) => !existingIds.has(l.id));
-        if (fresh.length === 0) return prev;
+        addedCount = fresh.length;
+
+        const prevRemMs = prev.reminders.lastReminderSentAt
+          ? new Date(prev.reminders.lastReminderSentAt).getTime()
+          : 0;
+        const shouldSyncNativeSent = lastNativeHydrationSentMs > prevRemMs;
         const hasTodayLog = fresh.some((l) => l.dateKey === currentToday);
+
+        if (fresh.length === 0 && !shouldSyncNativeSent) {
+          return prev;
+        }
+
+        const newestActivityMs = Math.max(
+          hasTodayLog ? Date.now() : 0,
+          shouldSyncNativeSent ? lastNativeHydrationSentMs : 0
+        );
+
         return {
           ...prev,
-          hydrationLogs: [...fresh, ...prev.hydrationLogs],
-          reminders: hasTodayLog
-            ? {...prev.reminders, lastReminderSentAt: ts, updatedAt: ts}
-            : prev.reminders,
+          hydrationLogs: fresh.length > 0 ? [...fresh, ...prev.hydrationLogs] : prev.hydrationLogs,
+          reminders:
+            newestActivityMs > 0
+              ? {
+                  ...prev.reminders,
+                  lastReminderSentAt: new Date(newestActivityMs).toISOString(),
+                  updatedAt: ts,
+                }
+              : prev.reminders,
           lastLocalSaveAt: ts,
         };
       });
 
-      showToast(
-        `Synced ${pending.length} ${pending.length === 1 ? 'drink' : 'drinks'} from home widget`
-      );
+      if (addedCount > 0) {
+        showToast(
+          `Synced ${addedCount} ${addedCount === 1 ? 'drink' : 'drinks'} from home widget`
+        );
+      }
     } finally {
       setWidgetDrainReady(true);
     }
@@ -590,8 +620,18 @@ export const WellnessProvider: React.FC<{children: React.ReactNode}> = ({childre
       lastHydrationLog ? new Date(lastHydrationLog.timestamp).getTime() : 0,
       r.lastReminderSentAt ? new Date(r.lastReminderSentAt).getTime() : 0
     );
+    const intervalMs = effectiveIntervalMin * 60_000;
+    const nowMs = now.getTime();
+    const fallbackDueMs = lastMs > 0 ? lastMs + intervalMs : 0;
+
+    if (nativeNextDueMs > nowMs && nativeNextDueMs <= nowMs + intervalMs + 60_000) {
+      const effectiveDueMs =
+        fallbackDueMs > nowMs ? Math.max(nativeNextDueMs, fallbackDueMs) : nativeNextDueMs;
+      return Math.max(1, Math.ceil((effectiveDueMs - nowMs) / 60_000));
+    }
+
     if (lastMs === 0) return effectiveIntervalMin;
-    const elapsedMin = (now.getTime() - lastMs) / 60_000;
+    const elapsedMin = (nowMs - lastMs) / 60_000;
     return Math.max(1, Math.ceil(effectiveIntervalMin - elapsedMin));
   }, [
     snapshot.reminders,
@@ -602,6 +642,7 @@ export const WellnessProvider: React.FC<{children: React.ReactNode}> = ({childre
     totalGoalMl,
     lastHydrationLog,
     effectiveIntervalMin,
+    nativeNextDueMs,
     now,
   ]);
 
@@ -657,10 +698,12 @@ export const WellnessProvider: React.FC<{children: React.ReactNode}> = ({childre
 
   // Smart Adaptive Reminder Engine
   useEffect(() => {
+    if (!widgetDrainReady) return;
     const r = snapshot.reminders;
     if (!r.enabled || isReminderPaused) return;
     if (r.respectSleepHours && (cutoffStatus.isSleepingHours || cutoffStatus.isCutoffActive)) return;
     if (todayIntakeMl >= totalGoalMl) return;
+    if (nativeNextDueMs > now.getTime() + 15_000) return;
 
     const lastActivityMs = Math.max(
       lastHydrationLog ? new Date(lastHydrationLog.timestamp).getTime() : 0,
@@ -689,7 +732,9 @@ export const WellnessProvider: React.FC<{children: React.ReactNode}> = ({childre
         navigator.vibrate?.([80, 40, 80]);
       }
       showToast(`Hydration reminder · ${pace.statusLabel}`);
-      if (r.browserNotificationsEnabled) {
+      // On native Android, AlarmManager + TidewellNotificationReceiver owns phone push notifications.
+      // Only fire Web Notification API on web/PWA so opening the Android app never sends a duplicate banner.
+      if (r.browserNotificationsEnabled && !isNativeAndroidApp()) {
         sendBrowserNotification(
           'Time for a hydration sip',
           `At ${mlToDisplay(todayIntakeMl, snapshot.profile.volumeUnit)} of ${mlToDisplay(totalGoalMl, snapshot.profile.volumeUnit)} · ${pace.statusLabel}`
@@ -697,6 +742,8 @@ export const WellnessProvider: React.FC<{children: React.ReactNode}> = ({childre
       }
     }
   }, [
+    widgetDrainReady,
+    nativeNextDueMs,
     now,
     snapshot.reminders,
     isReminderPaused,
@@ -714,7 +761,7 @@ export const WellnessProvider: React.FC<{children: React.ReactNode}> = ({childre
 
   // Sync native Android AlarmManager schedules for background reminders & bedtime cutoff outside the app (debounced)
   useEffect(() => {
-    if (!isNativeAndroidApp()) return;
+    if (!widgetDrainReady || !isNativeAndroidApp()) return;
     const r = snapshot.reminders;
     const [cutH, cutM] = cutoffStatus.cutoffTimeFormatted.split(':').map((n) => parseInt(n, 10));
     const [wakeH, wakeM] = snapshot.profile.wakeTime.split(':').map((n) => parseInt(n, 10));
@@ -725,7 +772,9 @@ export const WellnessProvider: React.FC<{children: React.ReactNode}> = ({childre
       r.lastReminderSentAt ? new Date(r.lastReminderSentAt).getTime() : 0
     );
     const baseMs = lastActivityMs > 0 ? lastActivityMs : Date.now();
-    const nextDueMs = baseMs + effectiveIntervalMin * 60_000;
+    const computedDueMs = baseMs + effectiveIntervalMin * 60_000;
+    const nextDueMs =
+      nativeNextDueMs > Date.now() ? Math.max(nativeNextDueMs, computedDueMs) : computedDueMs;
 
     const payload = {
       pushEnabled: Boolean(r.browserNotificationsEnabled),
@@ -754,6 +803,8 @@ export const WellnessProvider: React.FC<{children: React.ReactNode}> = ({childre
     lastReminderSignatureRef.current = sig;
     reminderSyncDebouncerRef.current.schedule(payload);
   }, [
+    widgetDrainReady,
+    nativeNextDueMs,
     snapshot.reminders.browserNotificationsEnabled,
     snapshot.reminders.enabled,
     snapshot.reminders.cutoffAlertEnabled,
@@ -864,6 +915,9 @@ export const WellnessProvider: React.FC<{children: React.ReactNode}> = ({childre
             : prev.reminders,
         lastLocalSaveAt: ts,
       }));
+      if (logDateKey === todayKey) {
+        setNativeNextDueMs(Date.now() + effectiveIntervalMin * 60_000);
+      }
 
       if (snapshot.reminders.soundEnabled) {
         playReminderSound({
@@ -894,6 +948,7 @@ export const WellnessProvider: React.FC<{children: React.ReactNode}> = ({childre
       snapshot.reminders.soundVolume,
       snapshot.reminders.customSoundDataUrl,
       snapshot.profile.volumeUnit,
+      effectiveIntervalMin,
       todayKey,
       showToast,
     ]

@@ -31,6 +31,7 @@ public final class TidewellAlarmScheduler {
     static final String KEY_SOUND_ENABLED = "sound_enabled";
     static final String KEY_PAUSED_UNTIL_MS = "paused_until_ms";
     static final String KEY_NEXT_REMINDER_DUE_MS = "next_reminder_due_ms";
+    static final String KEY_LAST_NATIVE_HYDRATION_SENT_MS = "last_native_hydration_sent_ms";
     static final String KEY_CUTOFF_HH = "cutoff_hh";
     static final String KEY_CUTOFF_MM = "cutoff_mm";
     static final String KEY_CUTOFF_BEFORE_MIN = "cutoff_before_min";
@@ -46,6 +47,18 @@ public final class TidewellAlarmScheduler {
 
     static SharedPreferences prefs(Context context) {
         return context.getApplicationContext().getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+    }
+
+    public static long getLastNativeHydrationSentMs(Context context) {
+        return prefs(context).getLong(KEY_LAST_NATIVE_HYDRATION_SENT_MS, 0L);
+    }
+
+    public static void setLastNativeHydrationSentMs(Context context, long tsMs) {
+        prefs(context).edit().putLong(KEY_LAST_NATIVE_HYDRATION_SENT_MS, tsMs).commit();
+    }
+
+    public static long getNextHydrationDueMs(Context context) {
+        return prefs(context).getLong(KEY_NEXT_REMINDER_DUE_MS, 0L);
     }
 
     public static boolean canScheduleExactAlarms(Context context) {
@@ -83,12 +96,14 @@ public final class TidewellAlarmScheduler {
         long nowMs = System.currentTimeMillis();
         int safeInterval = Math.max(5, Math.min(360, intervalMin));
         long existingDue = p.getLong(KEY_NEXT_REMINDER_DUE_MS, 0L);
+        long lastNativeSent = p.getLong(KEY_LAST_NATIVE_HYDRATION_SENT_MS, 0L);
 
-        // If native background receiver already scheduled a valid upcoming alarm and JS sent a stale past timestamp, keep the upcoming one
+        // Preserve valid upcoming native alarm if JS sent a stale timestamp or native fired more recently
         long effectiveDue = nextReminderDueMs;
-        if (nextReminderDueMs <= nowMs + 15_000L
-                && existingDue > nowMs + 15_000L
-                && existingDue <= nowMs + (safeInterval * 60_000L)) {
+        if (existingDue > nowMs + 15_000L
+                && existingDue <= nowMs + (safeInterval * 60_000L)
+                && (nextReminderDueMs <= nowMs + 15_000L
+                    || lastNativeSent + (safeInterval * 60_000L) > nextReminderDueMs + 15_000L)) {
             effectiveDue = existingDue;
         }
 
@@ -120,7 +135,9 @@ public final class TidewellAlarmScheduler {
             return;
         }
         int intervalMin = Math.max(5, p.getInt(KEY_INTERVAL_MIN, 60));
-        setNextHydrationDueMs(context, System.currentTimeMillis() + (intervalMin * 60_000L));
+        long nowMs = System.currentTimeMillis();
+        setLastNativeHydrationSentMs(context, nowMs);
+        setNextHydrationDueMs(context, nowMs + (intervalMin * 60_000L));
     }
 
     public static synchronized void setNextHydrationDueMs(Context context, long dueMs) {

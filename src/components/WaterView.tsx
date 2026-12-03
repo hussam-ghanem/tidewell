@@ -15,6 +15,7 @@ import {useWellness} from '../context/WellnessContext';
 import {HydrationLog} from '../types/wellness';
 import {
   addDays,
+  computeHydrationDayRhythm,
   displayToMl,
   formatTimeAgo,
   formatTimeShort,
@@ -75,6 +76,16 @@ export const WaterView: React.FC<WaterViewProps> = ({onOpenSettings}) => {
     : null;
 
   const remainingMl = Math.max(0, totalGoalMl - todayIntakeMl);
+
+  const dayRhythm = useMemo(
+    () =>
+      computeHydrationDayRhythm(
+        todayLogs,
+        totalGoalMl,
+        cutoffStatus.cutoffTimeFormatted
+      ),
+    [todayLogs, totalGoalMl, cutoffStatus.cutoffTimeFormatted]
+  );
 
   const openCustomModal = (defaultToYesterday = false) => {
     const defaultDrink =
@@ -360,6 +371,50 @@ export const WaterView: React.FC<WaterViewProps> = ({onOpenSettings}) => {
               })}
             </div>
           </section>
+
+          {/* V2 Circadian Hydration Split */}
+          <section className="rounded-[24px] bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-5 shadow-sm space-y-3.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                  Daytime Hydration Rhythm
+                </h3>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                  {dayRhythm.rhythmTip}
+                </p>
+              </div>
+              <span className="font-mono-tabular text-xs font-bold text-sky-600 dark:text-sky-400 shrink-0">
+                {dayRhythm.beforeMidAfternoonPct}% front-loaded
+              </span>
+            </div>
+
+            <div className="grid grid-cols-3 gap-2.5">
+              <div className="rounded-2xl bg-sky-50/70 dark:bg-sky-950/30 border border-sky-100 dark:border-sky-900/50 p-3">
+                <span className="text-[11px] text-slate-500 dark:text-slate-400 block">
+                  Morning (&lt;12p)
+                </span>
+                <span className="font-mono-tabular text-sm font-bold text-slate-900 dark:text-white">
+                  {mlToDisplay(dayRhythm.morningMl, unit)}
+                </span>
+              </div>
+              <div className="rounded-2xl bg-slate-50 dark:bg-slate-800/40 border border-slate-200/70 dark:border-slate-800 p-3">
+                <span className="text-[11px] text-slate-500 dark:text-slate-400 block">
+                  Midday
+                </span>
+                <span className="font-mono-tabular text-sm font-bold text-slate-900 dark:text-white">
+                  {mlToDisplay(dayRhythm.daytimeMl, unit)}
+                </span>
+              </div>
+              <div className="rounded-2xl bg-indigo-50/60 dark:bg-indigo-950/25 border border-indigo-100 dark:border-indigo-900/50 p-3">
+                <span className="text-[11px] text-slate-500 dark:text-slate-400 block">
+                  Pre-Cutoff Taper
+                </span>
+                <span className="font-mono-tabular text-sm font-bold text-slate-900 dark:text-white">
+                  {mlToDisplay(dayRhythm.eveningMl, unit)}
+                </span>
+              </div>
+            </div>
+          </section>
         </div>
 
         {/* Right: Today's Drink Log */}
@@ -373,12 +428,6 @@ export const WaterView: React.FC<WaterViewProps> = ({onOpenSettings}) => {
                 {todayLogs.length} {todayLogs.length === 1 ? 'drink' : 'drinks'} logged
               </p>
             </div>
-            <button
-              onClick={() => openCustomModal(true)}
-              className="text-xs font-semibold text-slate-600 dark:text-slate-300 hover:text-sky-600 dark:hover:text-sky-400 whitespace-nowrap"
-            >
-              + Forgot a day?
-            </button>
           </div>
 
           {todayLogs.length === 0 ? (
@@ -428,16 +477,23 @@ export const WaterView: React.FC<WaterViewProps> = ({onOpenSettings}) => {
                         </div>
                       </button>
 
-                      <div className="flex items-center gap-1.5 shrink-0">
-                        <span className="text-sm font-mono-tabular font-semibold text-slate-900 dark:text-white">
+                      <div className="flex items-center gap-0.5 shrink-0">
+                        <span className="text-sm font-mono-tabular font-semibold text-slate-900 dark:text-white mr-1">
                           {mlToDisplay(log.volumeMl, unit)}
                         </span>
                         <button
                           onClick={() => openEditLog(log)}
-                          aria-label="Edit log"
+                          aria-label={`Edit ${drink.name} (${mlToDisplay(log.volumeMl, unit)})`}
                           className="p-2 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 min-h-[44px] min-w-[44px] flex items-center justify-center"
                         >
                           <Edit3 className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          onClick={() => deleteHydrationLog(log.id)}
+                          aria-label={`Delete ${drink.name} (${mlToDisplay(log.volumeMl, unit)})`}
+                          className="p-2 rounded-lg text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 min-h-[44px] min-w-[44px] flex items-center justify-center"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
                         </button>
                       </div>
                     </motion.li>
@@ -508,6 +564,39 @@ export const WaterView: React.FC<WaterViewProps> = ({onOpenSettings}) => {
                       );
                     })}
                   </div>
+                </div>
+
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCustomDateInput(toDateKey(now));
+                      setCustomTimeInput(
+                        `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`
+                      );
+                    }}
+                    className={`py-2 rounded-xl border text-xs font-semibold transition ${
+                      customDateInput === toDateKey(now)
+                        ? 'border-sky-600 bg-sky-50/70 dark:bg-sky-950/50 text-sky-700 dark:text-sky-300'
+                        : 'border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300'
+                    }`}
+                  >
+                    Today
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCustomDateInput(toDateKey(addDays(now, -1)));
+                      setCustomTimeInput('14:00');
+                    }}
+                    className={`py-2 rounded-xl border text-xs font-semibold transition ${
+                      customDateInput === toDateKey(addDays(now, -1))
+                        ? 'border-sky-600 bg-sky-50/70 dark:bg-sky-950/50 text-sky-700 dark:text-sky-300'
+                        : 'border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300'
+                    }`}
+                  >
+                    Yesterday (Forgot Day)
+                  </button>
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">

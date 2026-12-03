@@ -1,5 +1,5 @@
 import React, {useMemo, useState} from 'react';
-import {Check, Droplet, Edit3, Plus, Trash2, X} from 'lucide-react';
+import {Check, ChevronDown, ChevronRight, Droplet, Edit3, Plus, Trash2, X} from 'lucide-react';
 import {useWellness} from '../context/WellnessContext';
 import {WorkoutCategory, WorkoutSession} from '../types/wellness';
 import {
@@ -39,6 +39,8 @@ export const WorkoutsView: React.FC = () => {
     snapshot.profile.autoLinkWorkoutSweat
   );
 
+  const [expandedDays, setExpandedDays] = useState<Record<string, boolean>>({});
+
   const workouts = useMemo(
     () =>
       snapshot.workouts
@@ -46,6 +48,27 @@ export const WorkoutsView: React.FC = () => {
         .sort((a, b) => b.dateKey.localeCompare(a.dateKey) || b.timestamp.localeCompare(a.timestamp)),
     [snapshot.workouts]
   );
+
+  const groupedWorkouts = useMemo(() => {
+    const byDay = new Map<string, WorkoutSession[]>();
+    for (const w of workouts) {
+      const arr = byDay.get(w.dateKey) ?? [];
+      arr.push(w);
+      byDay.set(w.dateKey, arr);
+    }
+    return Array.from(byDay.entries()).map(([dk, items]) => ({
+      dateKey: dk,
+      items,
+      totalDurationMin: items.reduce((sum, x) => sum + (x.durationMin ?? 0), 0),
+      totalBoostMl: items
+        .filter((x) => x.addHydrationBoost)
+        .reduce((sum, x) => sum + x.sweatBoostMl, 0),
+    }));
+  }, [workouts]);
+
+  const toggleDayExpand = (dk: string) => {
+    setExpandedDays((prev) => ({...prev, [dk]: !prev[dk]}));
+  };
 
   const openModal = (existing?: WorkoutSession) => {
     if (existing) {
@@ -181,55 +204,165 @@ export const WorkoutsView: React.FC = () => {
           </div>
         ) : (
           <ul className="divide-y divide-slate-100 dark:divide-slate-800">
-            {workouts.map((w) => (
-              <li key={w.id} className="py-3.5 flex items-center justify-between gap-3">
-                <div className="flex items-center gap-3 min-w-0">
-                  <div className="w-10 h-10 rounded-xl bg-emerald-50 dark:bg-emerald-950/50 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0">
-                    <WorkoutIcon category={w.category} className="w-5 h-5" />
-                  </div>
-                  <div className="min-w-0">
-                    <div className="text-sm font-semibold text-slate-900 dark:text-white truncate">
-                      {WORKOUT_CATEGORY_LABELS[w.category]}
-                      {w.notes ? ` · ${w.notes}` : ''}
+            {groupedWorkouts.map((group) => {
+              if (group.items.length === 1) {
+                const w = group.items[0];
+                return (
+                  <li key={w.id} className="py-3.5 flex items-center justify-between gap-3">
+                    <div className="flex items-center gap-3 min-w-0">
+                      <div className="w-10 h-10 rounded-xl bg-emerald-50 dark:bg-emerald-950/50 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0">
+                        <WorkoutIcon category={w.category} className="w-5 h-5" />
+                      </div>
+                      <div className="min-w-0">
+                        <div className="text-sm font-semibold text-slate-900 dark:text-white truncate">
+                          {WORKOUT_CATEGORY_LABELS[w.category]}
+                          {w.notes ? ` · ${w.notes}` : ''}
+                        </div>
+                        <div className="text-xs text-slate-500 dark:text-slate-400 flex flex-wrap items-center gap-1.5 mt-0.5">
+                          <span className="font-mono-tabular">{w.dateKey}</span>
+                          {w.durationMin && (
+                            <>
+                              <span>·</span>
+                              <span className="font-mono-tabular">{w.durationMin}m</span>
+                            </>
+                          )}
+                          {w.addHydrationBoost && (
+                            <>
+                              <span>·</span>
+                              <span className="text-sky-600 dark:text-sky-400 inline-flex items-center gap-0.5 font-mono-tabular">
+                                <Droplet className="w-3 h-3" />+{mlToDisplay(w.sweatBoostMl, unit)}
+                              </span>
+                            </>
+                          )}
+                        </div>
+                      </div>
                     </div>
-                    <div className="text-xs text-slate-500 dark:text-slate-400 flex flex-wrap items-center gap-1.5 mt-0.5">
-                      <span className="font-mono-tabular">{w.dateKey}</span>
-                      {w.durationMin && (
-                        <>
-                          <span>·</span>
-                          <span className="font-mono-tabular">{w.durationMin}m</span>
-                        </>
-                      )}
-                      {w.addHydrationBoost && (
-                        <>
-                          <span>·</span>
-                          <span className="text-sky-600 dark:text-sky-400 inline-flex items-center gap-0.5 font-mono-tabular">
-                            <Droplet className="w-3 h-3" />+{mlToDisplay(w.sweatBoostMl, unit)}
-                          </span>
-                        </>
-                      )}
-                    </div>
-                  </div>
-                </div>
 
-                <div className="flex items-center gap-1 shrink-0">
+                    <div className="flex items-center gap-1 shrink-0">
+                      <button
+                        onClick={() => openModal(w)}
+                        aria-label={`Edit ${WORKOUT_CATEGORY_LABELS[w.category]} on ${w.dateKey}`}
+                        className="p-2 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 min-h-[44px] min-w-[44px] flex items-center justify-center"
+                      >
+                        <Edit3 className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        onClick={() => deleteWorkout(w.id)}
+                        aria-label={`Delete ${WORKOUT_CATEGORY_LABELS[w.category]} on ${w.dateKey}`}
+                        className="p-2 rounded-lg text-slate-400 hover:text-rose-600 min-h-[44px] min-w-[44px] flex items-center justify-center"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </li>
+                );
+              }
+
+              const isExpanded = Boolean(expandedDays[group.dateKey]);
+              const primary = group.items[0];
+              return (
+                <li key={group.dateKey} className="py-2">
                   <button
-                    onClick={() => openModal(w)}
-                    aria-label="Edit workout"
-                    className="p-2 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
+                    type="button"
+                    aria-expanded={isExpanded}
+                    onClick={() => toggleDayExpand(group.dateKey)}
+                    className="w-full py-2 flex items-center justify-between gap-3 text-left rounded-xl hover:bg-slate-50 dark:hover:bg-slate-800/40 px-1.5 transition"
                   >
-                    <Edit3 className="w-3.5 h-3.5" />
+                    <div className="flex items-center gap-3 min-w-0">
+                      <div className="w-10 h-10 rounded-xl bg-emerald-50 dark:bg-emerald-950/50 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0">
+                        <WorkoutIcon category={primary.category} className="w-5 h-5" />
+                      </div>
+                      <div className="min-w-0">
+                        <div className="text-sm font-semibold text-slate-900 dark:text-white truncate">
+                          {group.items.length} workouts ·{' '}
+                          <span className="font-mono-tabular">{group.dateKey}</span>
+                        </div>
+                        <div className="text-xs text-slate-500 dark:text-slate-400 flex flex-wrap items-center gap-1.5 mt-0.5">
+                          <span className="truncate">
+                            {group.items
+                              .map((x) => WORKOUT_CATEGORY_LABELS[x.category])
+                              .slice(0, 3)
+                              .join(', ')}
+                          </span>
+                          {group.totalDurationMin > 0 && (
+                            <>
+                              <span>·</span>
+                              <span className="font-mono-tabular">{group.totalDurationMin}m total</span>
+                            </>
+                          )}
+                          {group.totalBoostMl > 0 && (
+                            <>
+                              <span>·</span>
+                              <span className="text-sky-600 dark:text-sky-400 inline-flex items-center gap-0.5 font-mono-tabular">
+                                <Droplet className="w-3 h-3" />+{mlToDisplay(group.totalBoostMl, unit)}
+                              </span>
+                            </>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="p-2 text-slate-500 dark:text-slate-400 shrink-0">
+                      {isExpanded ? (
+                        <ChevronDown className="w-4 h-4" />
+                      ) : (
+                        <ChevronRight className="w-4 h-4" />
+                      )}
+                    </div>
                   </button>
-                  <button
-                    onClick={() => deleteWorkout(w.id)}
-                    aria-label="Delete workout"
-                    className="p-2 rounded-lg text-slate-400 hover:text-rose-600"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-              </li>
-            ))}
+
+                  {isExpanded && (
+                    <ul className="mt-1 ml-6 pl-4 border-l-2 border-emerald-200 dark:border-emerald-900 space-y-1">
+                      {group.items.map((w) => (
+                        <li
+                          key={w.id}
+                          className="py-2 flex items-center justify-between gap-2 text-sm"
+                        >
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <WorkoutIcon
+                              category={w.category}
+                              className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0"
+                            />
+                            <div className="min-w-0">
+                              <div className="text-xs font-semibold text-slate-800 dark:text-slate-100 truncate">
+                                {WORKOUT_CATEGORY_LABELS[w.category]}
+                                {w.notes ? ` · ${w.notes}` : ''}
+                              </div>
+                              <div className="text-[11px] text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
+                                {w.durationMin && (
+                                  <span className="font-mono-tabular">{w.durationMin}m</span>
+                                )}
+                                {w.addHydrationBoost && (
+                                  <span className="text-sky-600 dark:text-sky-400 font-mono-tabular">
+                                    +{mlToDisplay(w.sweatBoostMl, unit)}
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-0.5 shrink-0">
+                            <button
+                              onClick={() => openModal(w)}
+                              aria-label={`Edit ${WORKOUT_CATEGORY_LABELS[w.category]}`}
+                              className="p-2 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 min-h-[40px] min-w-[40px] flex items-center justify-center"
+                            >
+                              <Edit3 className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              onClick={() => deleteWorkout(w.id)}
+                              aria-label={`Delete ${WORKOUT_CATEGORY_LABELS[w.category]}`}
+                              className="p-2 rounded-lg text-slate-400 hover:text-rose-600 min-h-[40px] min-w-[40px] flex items-center justify-center"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </li>
+              );
+            })}
           </ul>
         )}
       </section>

@@ -92,6 +92,7 @@ public class TidewellNotificationReceiver extends BroadcastReceiver {
                 soundOn
         );
 
+        TidewellAlarmScheduler.setLastNativeHydrationSentMs(context, nowMs);
         TidewellAlarmScheduler.setNextHydrationDueMs(context, nowMs + intervalMin * 60_000L);
     }
 

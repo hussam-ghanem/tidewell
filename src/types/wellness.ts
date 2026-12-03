@@ -231,6 +231,17 @@ export interface BedtimeCutoffStatus {
   isCutoffActive: boolean;
   isSleepingHours: boolean;
   minutesUntilCutoff: number;
+  cutoffReason?: string;
+}
+
+export interface HydrationDayRhythm {
+  morningMl: number;
+  daytimeMl: number;
+  eveningMl: number;
+  beforeMidAfternoonPct: number;
+  targetBeforeMidAfternoonPct: number;
+  rhythmStatus: 'well-paced' | 'backloaded' | 'getting-started';
+  rhythmTip: string;
 }
 
 export interface SleepEvaluation {
@@ -243,9 +254,15 @@ export interface SleepEvaluation {
   bedtimeSpreadMin: number; // 2 * bedtime std-dev so +/- display equals true SD drift
   wakeSpreadMin: number;
   targetHitRatePct: number;
+  regularityScore: number; // 0-100 circadian regularity score
+  latestWakeShiftMin?: number; // + = woke later than target wakeTime
+  avgWakeShiftMin?: number;
+  wakeAlignmentStatus?: 'on-target' | 'slightly-late' | 'late' | 'early';
   bedtimeDriftDirection?: 'steady' | 'later' | 'earlier' | 'irregular';
   latestBedtimeShiftMin?: number;
   recoveryNudgeMin?: number;
   recommendedBedTimeHHmm?: string;
+  morningLightRange?: string;
+  windDownStartHHmm?: string;
   recommendations: string[];
 }

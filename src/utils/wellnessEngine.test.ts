@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   buildOvertimeSeriesRange,
   computeBedtimeCutoffStatus,
+  computeHydrationDayRhythm,
   computeHydrationPace,
   computeSleepCycleRecommendations,
   computeSleepInterval,
@@ -348,6 +349,103 @@ test('evaluateCutoffPreAlerts sends 30m and 5m warnings at most once and never t
   assert.ok(nextDayPre30);
   assert.equal(nextDayPre30.stage, 'pre30');
 });
+
+test('early 6:15 AM wakeup shows Morning Rehydration window even when target wakeTime is 7:00 AM', () => {
+  const earlyWakeNow = new Date(2026, 11, 3, 6, 15, 0); // 6:15 AM, profile.wakeTime = 07:00
+  const earlyPace = computeHydrationPace(
+    baseProfile,
+    [],
+    [],
+    2500,
+    0,
+    earlyWakeNow,
+    false
+  );
+  assert.equal(earlyPace.inMorningBoostWindow, true);
+  assert.notEqual(earlyPace.status, 'sleeping');
+
+  const morningDrink: HydrationLog = {
+    id: 'h-early',
+    dateKey: '2026-12-03',
+    timestamp: earlyWakeNow.toISOString(),
+    drinkTypeId: 'water',
+    volumeMl: 300,
+    updatedAt: earlyWakeNow.toISOString(),
+  };
+  const afterEarlyDrink = computeHydrationPace(
+    baseProfile,
+    [],
+    [morningDrink],
+    2500,
+    300,
+    earlyWakeNow,
+    false
+  );
+  assert.equal(afterEarlyDrink.inMorningBoostWindow, false);
+});
+
+test('waking consistently later than goal flags sleep timing drift and keeps cutoff & cycle suggestions synchronized', () => {
+  // User wants 07:00 AM wake target, but slept 01:00 -> 08:30 (+90m late) two nights in a row
+  const late1 = computeSleepInterval('01:00', '08:30', '2026-12-01');
+  const late2 = computeSleepInterval('01:00', '08:30', '2026-12-02');
+  const sessions: SleepSession[] = [
+    {id: 'l1', ...late1, quality: 'rested', updatedAt: late1.wakeTimeISO},
+    {id: 'l2', ...late2, quality: 'rested', updatedAt: late2.wakeTimeISO},
+  ];
+
+  const evaluation = evaluateSleepHealth(sessions, baseProfile);
+  assert.equal(evaluation.verdict, 'needs-improvement');
+  assert.equal(evaluation.wakeAlignmentStatus, 'late');
+  assert.equal(evaluation.avgWakeShiftMin, 90);
+  assert.ok(evaluation.regularityScore < 85);
+
+  // Cutoff and 5-cycle optimal suggestion stay unified at the gentle step-back target (~00:01) rather than diverging
+  const cutoff = computeBedtimeCutoffStatus(baseProfile, sessions, new Date(2026, 11, 2, 15, 0, 0));
+  const cycles = computeSleepCycleRecommendations(
+    baseProfile.wakeTime,
+    evaluation.recoveryNudgeMin ?? 0,
+    cutoff.effectiveBedTimeHHmm
+  );
+  assert.equal(cycles[1].bedTimeHHmm, cutoff.effectiveBedTimeHHmm);
+  assert.match(cycles[1].label, /Step-Back/i);
+});
+
+test('computeHydrationDayRhythm breaks down morning, daytime, and evening intake accurately', () => {
+  const logs: HydrationLog[] = [
+    {
+      id: 'm1',
+      dateKey: '2026-12-03',
+      timestamp: new Date(2026, 11, 3, 7, 30, 0).toISOString(),
+      drinkTypeId: 'water',
+      volumeMl: 500,
+      updatedAt: '',
+    },
+    {
+      id: 'd1',
+      dateKey: '2026-12-03',
+      timestamp: new Date(2026, 11, 3, 14, 0, 0).toISOString(),
+      drinkTypeId: 'water',
+      volumeMl: 800,
+      updatedAt: '',
+    },
+    {
+      id: 'e1',
+      dateKey: '2026-12-03',
+      timestamp: new Date(2026, 11, 3, 20, 0, 0).toISOString(),
+      drinkTypeId: 'tea',
+      volumeMl: 200,
+      updatedAt: '',
+    },
+  ];
+
+  const rhythm = computeHydrationDayRhythm(logs, 2000, '22:00');
+  assert.equal(rhythm.morningMl, 500);
+  assert.equal(rhythm.daytimeMl, 800);
+  assert.equal(rhythm.eveningMl, 200);
+  assert.equal(rhythm.beforeMidAfternoonPct, 65);
+  assert.equal(rhythm.rhythmStatus, 'well-paced');
+});
+
 
 
 

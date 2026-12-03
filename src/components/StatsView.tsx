@@ -8,6 +8,7 @@ import {
   buildOvertimeSeriesRange,
   computeDrinkBreakdownRange,
   formatDuration,
+  formatTimeShort,
   mlToDisplay,
   toDateKey,
 } from '../utils/wellnessEngine';
@@ -15,16 +16,14 @@ import {DrinkIcon} from './DrinkIcon';
 
 type RangeMode = '7d' | '30d' | '90d' | '1y' | 'custom';
 type BucketMode = 'daily' | 'weekly' | 'monthly';
-type StatsDomain = 'all' | 'hydration' | 'sleep' | 'workouts';
 type HoveredTarget = {chart: 'water' | 'sleep' | 'workout'; idx: number} | null;
 
 export const StatsView: React.FC = () => {
-  const {snapshot, streak, workoutConsistency} = useWellness();
+  const {snapshot, streak, workoutConsistency, sleepEval, learnedSleep} = useWellness();
   const [rangeMode, setRangeMode] = useState<RangeMode>('7d');
   const [customStart, setCustomStart] = useState<string>(() => toDateKey(addDays(new Date(), -29)));
   const [customEnd, setCustomEnd] = useState<string>(() => toDateKey(new Date()));
   const [manualBucket, setManualBucket] = useState<BucketMode | null>(null);
-  const [domain, setDomain] = useState<StatsDomain>('all');
   const [hoveredTarget, setHoveredTarget] = useState<HoveredTarget>(null);
 
   const unit = snapshot.profile.volumeUnit;
@@ -243,32 +242,9 @@ export const StatsView: React.FC = () => {
         </div>
       )}
 
-      {/* Domain Filter Tabs & Bar Grouping Toggle */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-1 p-1 rounded-xl bg-slate-100 dark:bg-slate-800">
-          {(
-            [
-              {id: 'all', label: 'All'},
-              {id: 'hydration', label: 'Hydration'},
-              {id: 'sleep', label: 'Sleep'},
-              {id: 'workouts', label: 'Workouts'},
-            ] as const
-          ).map((tab) => (
-            <button
-              key={tab.id}
-              onClick={() => setDomain(tab.id)}
-              className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition whitespace-nowrap ${
-                domain === tab.id
-                  ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-sm'
-                  : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
-              }`}
-            >
-              {tab.label}
-            </button>
-          ))}
-        </div>
-
-        {totalDays > 14 && (
+      {/* Bar Grouping Toggle (shown for longer date ranges) */}
+      {totalDays > 14 && (
+        <div className="flex flex-wrap items-center justify-end gap-3">
           <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-slate-100 dark:bg-slate-800">
             {totalDays <= 45 && (
               <button
@@ -314,8 +290,8 @@ export const StatsView: React.FC = () => {
               </button>
             )}
           </div>
-        )}
-      </div>
+        </div>
+      )}
 
       {/* KPI Strip */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
@@ -373,8 +349,7 @@ export const StatsView: React.FC = () => {
       </div>
 
       {/* Hydration Bar Graph & Drink Breakdown */}
-      {(domain === 'all' || domain === 'hydration') && (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
           <section className="lg:col-span-8 rounded-[24px] bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-4 sm:p-6 shadow-sm">
             <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
               <div>
@@ -521,11 +496,9 @@ export const StatsView: React.FC = () => {
             )}
           </section>
         </div>
-      )}
 
-      {/* Sleep Duration Bar Graph & Sleep Timing Ribbon */}
-      {(domain === 'all' || domain === 'sleep') && (
-        <section className="rounded-[24px] bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-4 sm:p-6 shadow-sm space-y-6">
+      {/* Sleep Duration Bar Graph & Sleep Timing Alignment */}
+      <section className="rounded-[24px] bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-4 sm:p-6 shadow-sm space-y-6">
           <div>
             <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
               <div>
@@ -535,7 +508,11 @@ export const StatsView: React.FC = () => {
                 <p className="text-xs text-slate-500 dark:text-slate-400">
                   {activeSleepBar
                     ? `${activeSleepBar.rangeLabel} · ${activeSleepBar.avgSleepMin > 0 ? formatDuration(activeSleepBar.avgSleepMin) : 'No sleep logged'}`
-                    : `Period avg: ${summary.avgSleepMin > 0 ? formatDuration(summary.avgSleepMin) : '—'}`}
+                    : `Period avg: ${summary.avgSleepMin > 0 ? formatDuration(summary.avgSleepMin) : '—'}${
+                        sleepEval.verdict !== 'insufficient-data'
+                          ? ` · Regularity ${sleepEval.regularityScore}% · Avg wake ${formatTimeShort(learnedSleep.learnedWakeTimeHHmm)} (goal ${formatTimeShort(snapshot.profile.wakeTime)})`
+                          : ''
+                      }`}
                 </p>
               </div>
               <div className="flex items-center gap-3 text-[11px] text-slate-500 dark:text-slate-400">
@@ -611,11 +588,9 @@ export const StatsView: React.FC = () => {
             </div>
           </div>
         </section>
-      )}
 
       {/* Workouts Bar Graph */}
-      {(domain === 'all' || domain === 'workouts') && (
-        <section className="rounded-[24px] bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-4 sm:p-6 shadow-sm">
+      <section className="rounded-[24px] bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-4 sm:p-6 shadow-sm">
           <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
             <div>
               <h2 className="text-base font-bold text-slate-900 dark:text-white">
@@ -705,7 +680,6 @@ export const StatsView: React.FC = () => {
             <span>{bars[bars.length - 1]?.label ?? ''}</span>
           </div>
         </section>
-      )}
 
       {/* Consistency Heatmap (Up to 365 Days) */}
       <section className="rounded-[24px] bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-5 sm:p-6 shadow-sm">

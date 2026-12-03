@@ -19,6 +19,7 @@ import {StatsView} from './components/StatsView';
 import {SettingsModal} from './components/SettingsModal';
 import {OnboardingModal} from './components/OnboardingModal';
 import {OfflineIndicator, PWAInstallButton} from './components/PWAInstallBanner';
+import {setNativeAtHomeRoot} from './utils/nativeWidgetBridge';
 
 type AppTab = 'home' | 'water' | 'sleep' | 'workouts' | 'stats';
 type SettingsTab = 'profile' | 'drinks' | 'reminders' | 'backup';
@@ -35,6 +36,43 @@ const AppShell: React.FC = () => {
   });
   const [settingsSection, setSettingsSection] = useState<SettingsTab | null>(null);
   const shortcutHandledRef = useRef(false);
+  const activeTabRef = useRef<AppTab>(activeTab);
+  const settingsRef = useRef<SettingsTab | null>(settingsSection);
+  const subHistoryPushedRef = useRef(false);
+
+  activeTabRef.current = activeTab;
+  settingsRef.current = settingsSection;
+
+  const isAtHomeRoot = activeTab === 'home' && settingsSection === null;
+
+  useEffect(() => {
+    void setNativeAtHomeRoot(isAtHomeRoot);
+    if (!isAtHomeRoot && typeof window !== 'undefined' && !subHistoryPushedRef.current) {
+      window.history.pushState({tidewellNav: 'sub'}, '', window.location.href);
+      subHistoryPushedRef.current = true;
+    } else if (isAtHomeRoot) {
+      subHistoryPushedRef.current = false;
+    }
+  }, [isAtHomeRoot]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const handleReturnToHome = () => {
+      subHistoryPushedRef.current = false;
+      if (settingsRef.current !== null) {
+        setSettingsSection(null);
+      }
+      if (activeTabRef.current !== 'home') {
+        setActiveTab('home');
+      }
+    };
+    window.addEventListener('popstate', handleReturnToHome);
+    window.addEventListener('tidewell:android-back', handleReturnToHome);
+    return () => {
+      window.removeEventListener('popstate', handleReturnToHome);
+      window.removeEventListener('tidewell:android-back', handleReturnToHome);
+    };
+  }, []);
 
   useEffect(() => {
     if (shortcutHandledRef.current || typeof window === 'undefined') return;

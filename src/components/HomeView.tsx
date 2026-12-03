@@ -378,7 +378,9 @@ export const HomeView: React.FC<HomeViewProps> = ({onNavigate, onOpenSettings}) 
             </div>
 
             {snapshot.activeSleepStartISO ? (
-              <span className="w-3 h-3 rounded-full bg-emerald-400 animate-pulse mt-1" />
+              <span className="text-xs font-bold text-emerald-300 tracking-tight shrink-0">
+                Active
+              </span>
             ) : (
               <ArrowUpRight className="w-4 h-4 text-indigo-200 group-hover:translate-x-0.5 group-hover:-translate-y-0.5 transition-transform shrink-0" />
             )}
@@ -407,9 +409,13 @@ export const HomeView: React.FC<HomeViewProps> = ({onNavigate, onOpenSettings}) 
             <span className="text-indigo-100/90 truncate">
               {sleepEval.lastNightShortfallMin >= 30 && !snapshot.activeSleepStartISO
                 ? `${formatDuration(sleepEval.lastNightShortfallMin)} shortfall`
-                : sleepEval.bedtimeSpreadMin >= 60 && !snapshot.activeSleepStartISO
-                  ? `±${formatDuration(sleepEval.bedtimeSpreadMin / 2)} bedtime drift`
-                  : `Bedtime ~${formatTimeShort(cutoffStatus.effectiveBedTimeHHmm)}`}
+                : (sleepEval.wakeAlignmentStatus === 'late' || sleepEval.wakeAlignmentStatus === 'slightly-late') &&
+                    !snapshot.activeSleepStartISO &&
+                    typeof sleepEval.avgWakeShiftMin === 'number'
+                  ? `Waking +${formatDuration(Math.abs(sleepEval.avgWakeShiftMin))} late`
+                  : sleepEval.bedtimeSpreadMin >= 60 && !snapshot.activeSleepStartISO
+                    ? `±${formatDuration(sleepEval.bedtimeSpreadMin / 2)} bedtime drift`
+                    : `Bedtime ~${formatTimeShort(cutoffStatus.effectiveBedTimeHHmm)}`}
             </span>
             <span className="font-semibold text-white shrink-0">
               Open Sleep

@@ -51,8 +51,11 @@ export interface NativeNotificationDiagnostics {
 interface NativeTidewellWidgetPlugin {
   syncState(payload: NativeWidgetSyncPayload): Promise<void>;
   scheduleReminders?: (payload: NativeReminderSchedulePayload) => Promise<void>;
+  setAtHomeRoot?: (payload: {atHomeRoot: boolean}) => Promise<void>;
   consumePendingLogs(): Promise<{
     logs?: Array<{id: string; dateKey: string; timestamp: string; volumeMl: number; drinkTypeId: string}>;
+    lastNativeHydrationSentMs?: number;
+    nextNativeHydrationDueMs?: number;
   }>;
   getNativeLocation?: () => Promise<{latitude: number; longitude: number}>;
   requestNotificationPermission?: () => Promise<{status: 'granted' | 'denied'}>;
@@ -108,14 +111,22 @@ export async function scheduleNativeReminders(
   }
 }
 
-export async function drainPendingWidgetLogsFromNative(): Promise<HydrationLog[]> {
+export interface NativeSyncResumeState {
+  logs: HydrationLog[];
+  lastNativeHydrationSentMs: number;
+  nextNativeHydrationDueMs: number;
+}
+
+export async function syncPendingStateFromNative(): Promise<NativeSyncResumeState> {
   const plugin = getNativePlugin();
-  if (!plugin) return [];
+  if (!plugin) {
+    return {logs: [], lastNativeHydrationSentMs: 0, nextNativeHydrationDueMs: 0};
+  }
   try {
     const res = await plugin.consumePendingLogs();
     const rawLogs = Array.isArray(res?.logs) ? res.logs : [];
     const nowIso = new Date().toISOString();
-    return rawLogs
+    const logs: HydrationLog[] = rawLogs
       .filter((item) => item && typeof item.id === 'string' && Number(item.volumeMl) > 0)
       .map((item) => ({
         id: item.id,
@@ -126,8 +137,28 @@ export async function drainPendingWidgetLogsFromNative(): Promise<HydrationLog[]
         note: 'Home Widget',
         updatedAt: nowIso,
       }));
+    return {
+      logs,
+      lastNativeHydrationSentMs: Number(res?.lastNativeHydrationSentMs) || 0,
+      nextNativeHydrationDueMs: Number(res?.nextNativeHydrationDueMs) || 0,
+    };
   } catch {
-    return [];
+    return {logs: [], lastNativeHydrationSentMs: 0, nextNativeHydrationDueMs: 0};
+  }
+}
+
+export async function drainPendingWidgetLogsFromNative(): Promise<HydrationLog[]> {
+  const res = await syncPendingStateFromNative();
+  return res.logs;
+}
+
+export async function setNativeAtHomeRoot(atHomeRoot: boolean): Promise<void> {
+  const plugin = getNativePlugin();
+  if (!plugin?.setAtHomeRoot) return;
+  try {
+    await plugin.setAtHomeRoot({atHomeRoot});
+  } catch {
+    // Ignore outside native Android shell
   }
 }
 
