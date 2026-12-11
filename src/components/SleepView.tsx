@@ -18,14 +18,29 @@ import {SleepQuality, SleepSession} from '../types/wellness';
 import {
   computeSleepCycleRecommendations,
   computeSleepInterval,
+  DEFAULT_WEEKEND_DAYS,
   formatDuration,
   formatTimeShort,
+  formatWeekendDaysLabel,
+  getProfileSleepGoalMin,
+  getWeekendDays,
   isDaytimeNap,
+  isWeekendOffDay,
   summarizeSleepByDay,
   toDateKey,
 } from '../utils/wellnessEngine';
 
 const QUICK_BEDTIMES = ['22:30', '23:30', '00:30', '01:30'];
+
+const WEEKDAY_OPTIONS: Array<{day: number; label: string; fullName: string}> = [
+  {day: 1, label: 'Mon', fullName: 'Monday'},
+  {day: 2, label: 'Tue', fullName: 'Tuesday'},
+  {day: 3, label: 'Wed', fullName: 'Wednesday'},
+  {day: 4, label: 'Thu', fullName: 'Thursday'},
+  {day: 5, label: 'Fri', fullName: 'Friday'},
+  {day: 6, label: 'Sat', fullName: 'Saturday'},
+  {day: 0, label: 'Sun', fullName: 'Sunday'},
+];
 
 export const SleepView: React.FC<{
   onOpenSettings?: (tab?: 'profile' | 'drinks' | 'reminders' | 'backup') => void;
@@ -87,10 +102,33 @@ export const SleepView: React.FC<{
       computeSleepCycleRecommendations(
         snapshot.profile.wakeTime,
         sleepEval.recoveryNudgeMin ?? 0,
-        cutoffStatus.effectiveBedTimeHHmm
+        cutoffStatus.effectiveBedTimeHHmm,
+        snapshot.profile.sleepGoalHours
       ),
-    [snapshot.profile.wakeTime, sleepEval.recoveryNudgeMin, cutoffStatus.effectiveBedTimeHHmm]
+    [
+      snapshot.profile.wakeTime,
+      snapshot.profile.sleepGoalHours,
+      sleepEval.recoveryNudgeMin,
+      cutoffStatus.effectiveBedTimeHHmm,
+    ]
   );
+
+  const activeSleepGoalMin = getProfileSleepGoalMin(snapshot.profile);
+  const weekendRelaxedEnabled = snapshot.profile.weekendRelaxedEnabled !== false;
+  const activeWeekendDays = getWeekendDays(snapshot.profile);
+  const weekendDaysSummary = formatWeekendDaysLabel(activeWeekendDays);
+
+  const toggleWeekendDay = (day: number) => {
+    const baseDays = Array.isArray(snapshot.profile.weekendDays)
+      ? snapshot.profile.weekendDays
+      : DEFAULT_WEEKEND_DAYS;
+    const exists = baseDays.includes(day);
+    const nextDays = exists ? baseDays.filter((d) => d !== day) : [...baseDays, day];
+    updateProfile({
+      weekendDays: nextDays,
+      weekendRelaxedEnabled: nextDays.length > 0 ? true : false,
+    });
+  };
 
   const activeSleepMinutes = snapshot.activeSleepStartISO
     ? Math.max(0, Math.round((now.getTime() - new Date(snapshot.activeSleepStartISO).getTime()) / 60_000))
@@ -233,7 +271,9 @@ export const SleepView: React.FC<{
                     : ''}
                   {sleepEval.recoveryNudgeMin && sleepEval.recoveryNudgeMin > 0
                     ? `Recovery bedtime: ${formatTimeShort(cutoffStatus.effectiveBedTimeHHmm)} (-${sleepEval.recoveryNudgeMin}m) · `
-                    : `Target wake-up: ${formatTimeShort(snapshot.profile.wakeTime)} · `}
+                    : weekendRelaxedEnabled && isWeekendOffDay(now, snapshot.profile)
+                      ? `Weekend off-day (${weekendDaysSummary}) · Extra sleep OK · `
+                      : `Target wake-up: ${formatTimeShort(snapshot.profile.wakeTime)} · `}
                   Stop drinking cutoff at {formatTimeShort(cutoffStatus.cutoffTimeFormatted)}
                 </p>
               </div>
@@ -295,18 +335,19 @@ export const SleepView: React.FC<{
                   When Do You Want to Wake Up?
                 </h2>
                 <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                  No need to guess sleep goals or bedtimes—pick your wake time and see ideal 90-min sleep cycle bedtimes.
+                  Pick when you want to wake up—Tidewell suggests 6, 5, and 4 sleep-cycle bedtimes automatically.
                 </p>
               </div>
               <input
                 type="time"
+                aria-label="Target wake-up time"
                 value={snapshot.profile.wakeTime}
                 onChange={(e) => {
                   if (/^\d{2}:\d{2}$/.test(e.target.value)) {
                     updateProfile({wakeTime: e.target.value});
                   }
                 }}
-                className="rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-4 py-2.5 text-base font-mono-tabular font-bold text-slate-900 dark:text-white shrink-0"
+                className="rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-4 py-2.5 text-base font-mono-tabular font-bold text-slate-900 dark:text-white shrink-0 min-h-[44px]"
               />
             </div>
 
@@ -314,7 +355,7 @@ export const SleepView: React.FC<{
               {cycleOptions.map((opt) => (
                 <div
                   key={opt.cycles}
-                  className={`rounded-2xl p-4 border transition ${
+                  className={`rounded-2xl p-4 border text-left ${
                     opt.recommended
                       ? 'border-indigo-500 bg-indigo-50/70 dark:bg-indigo-950/40'
                       : opt.isRecovery
@@ -346,6 +387,65 @@ export const SleepView: React.FC<{
                   </div>
                 </div>
               ))}
+            </div>
+
+            {/* Relaxed Weekend / Off-Days Selector */}
+            <div className="rounded-2xl bg-slate-50/90 dark:bg-slate-800/40 border border-slate-200/80 dark:border-slate-700/70 p-3.5 space-y-2.5">
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <div className="text-xs font-bold text-slate-900 dark:text-white">
+                    Relaxed Weekend Days (No Work)
+                  </div>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                    Sleeping more, waking late, or missing your weekday goal on selected days won&apos;t penalize your score.
+                  </p>
+                </div>
+                <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-700 dark:text-slate-200 cursor-pointer shrink-0 min-h-[28px]">
+                  <input
+                    type="checkbox"
+                    aria-label="Enable relaxed weekend days"
+                    checked={weekendRelaxedEnabled}
+                    onChange={(e) => {
+                      const nextEnabled = e.target.checked;
+                      const currentDays = Array.isArray(snapshot.profile.weekendDays)
+                        ? snapshot.profile.weekendDays
+                        : DEFAULT_WEEKEND_DAYS;
+                      updateProfile({
+                        weekendRelaxedEnabled: nextEnabled,
+                        weekendDays:
+                          nextEnabled && currentDays.length === 0
+                            ? DEFAULT_WEEKEND_DAYS
+                            : currentDays,
+                      });
+                    }}
+                    className="h-4 w-4 rounded border-slate-300 text-indigo-600"
+                  />
+                  <span>{weekendRelaxedEnabled ? weekendDaysSummary : 'Off'}</span>
+                </label>
+              </div>
+
+              <div className="grid grid-cols-7 gap-1.5">
+                {WEEKDAY_OPTIONS.map((opt) => {
+                  const selected =
+                    weekendRelaxedEnabled && activeWeekendDays.includes(opt.day);
+                  return (
+                    <button
+                      type="button"
+                      key={opt.day}
+                      onClick={() => toggleWeekendDay(opt.day)}
+                      aria-pressed={selected}
+                      aria-label={`Toggle ${opt.fullName} as relaxed off-day`}
+                      className={`py-2 rounded-xl border text-[11px] font-semibold transition min-h-[38px] ${
+                        selected
+                          ? 'border-indigo-600 bg-indigo-600 text-white shadow-xs'
+                          : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:border-indigo-400'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
 
             <div className="flex flex-wrap items-center justify-between gap-3 pt-2 text-xs text-slate-500 dark:text-slate-400">
@@ -442,7 +542,10 @@ export const SleepView: React.FC<{
                           : 'On target'}
                       </span>
                       <span className="block text-[10px] text-slate-500 dark:text-slate-400">
-                        Goal {formatTimeShort(snapshot.profile.wakeTime)}
+                        {sleepEval.evaluatedWakeGoalHHmm &&
+                        sleepEval.evaluatedWakeGoalHHmm !== snapshot.profile.wakeTime
+                          ? `Logged vs ${formatTimeShort(sleepEval.evaluatedWakeGoalHHmm)}`
+                          : `Goal ${formatTimeShort(snapshot.profile.wakeTime)}`}
                       </span>
                     </div>
                     <div>
@@ -515,10 +618,15 @@ export const SleepView: React.FC<{
               <ul className="divide-y divide-slate-100 dark:divide-slate-800 max-h-[460px] overflow-y-auto">
                 {sessions.slice(0, 20).map((s) => {
                   const isNap = isDaytimeNap(s);
+                  const isWeekend = !isNap && isWeekendOffDay(s.dateKey, snapshot.profile);
                   const daySum = daySummaryMap.get(s.dateKey);
+                  const historicalGoalMin =
+                    s.goalDurationMinAtLog ??
+                    daySum?.mainSession.goalDurationMinAtLog ??
+                    activeSleepGoalMin;
                   const dayTotalShortfall =
-                    !isNap && daySum && daySum.hasMainSleep
-                      ? Math.max(0, learnedSleep.recommendedTargetMin - daySum.totalDurationMin)
+                    !isNap && !isWeekend && daySum && daySum.hasMainSleep
+                      ? Math.max(0, historicalGoalMin - daySum.totalDurationMin)
                       : 0;
                   return (
                     <li key={s.id} className="py-3 flex items-center justify-between gap-3">
@@ -531,6 +639,10 @@ export const SleepView: React.FC<{
                           {isNap ? (
                             <span className="text-[11px] font-semibold text-indigo-600 dark:text-indigo-400">
                               · Day sleep (counts)
+                            </span>
+                          ) : isWeekend ? (
+                            <span className="text-[11px] font-semibold text-indigo-600 dark:text-indigo-400">
+                              · Weekend rest
                             </span>
                           ) : dayTotalShortfall >= 30 ? (
                             <span className="text-[11px] font-medium text-amber-600 dark:text-amber-400">
@@ -691,7 +803,12 @@ export const SleepView: React.FC<{
 
               <div className="rounded-xl bg-slate-50 dark:bg-slate-800/50 px-3.5 py-2.5 flex items-center justify-between text-xs">
                 <span className="text-slate-500 dark:text-slate-400">
-                  {toDateKey(new Date(forgotPreview.bedTimeISO)) === toDateKey(new Date(forgotPreview.wakeTimeISO))
+                  {isDaytimeNap({
+                    id: 'preview',
+                    ...forgotPreview,
+                    quality: forgotQuality,
+                    updatedAt: '',
+                  })
                     ? 'Day sleep / Nap (counts toward daily rest)'
                     : 'Overnight sleep'}
                 </span>
@@ -880,7 +997,13 @@ export const SleepView: React.FC<{
 
               <div className="rounded-xl bg-indigo-50/70 dark:bg-indigo-950/40 border border-indigo-200/70 dark:border-indigo-900/60 px-3.5 py-2.5 flex items-center justify-between text-xs">
                 <span className="text-slate-600 dark:text-slate-300">
-                  {toDateKey(new Date(manualPreview.bedTimeISO)) === toDateKey(new Date(manualPreview.wakeTimeISO))
+                  {isDaytimeNap({
+                    id: 'preview',
+                    ...manualPreview,
+                    quality,
+                    notes: notes.trim() || undefined,
+                    updatedAt: '',
+                  })
                     ? 'Day sleep / Nap (counts toward daily rest)'
                     : 'Overnight sleep'}
                 </span>

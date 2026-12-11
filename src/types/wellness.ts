@@ -57,6 +57,8 @@ export interface UserProfile {
   bedTime: string; // Fallback or cycle-selected bedtime HH:mm
   sleepGoalHours: number; // Auto-guided from cycles or learned
   preSleepCutoffMin: number;
+  weekendRelaxedEnabled?: boolean; // Allow late wake / missed goal / extra sleep on off-days
+  weekendDays?: number[]; // JS getDay() indices (default [5, 6, 0] = Fri, Sat, Sun)
   baselineActivity: ActivityBaseline;
   autoLinkWorkoutSweat: boolean;
   manualWaterGoalMl: number | null;
@@ -93,7 +95,8 @@ export interface CupPreset {
 export interface HydrationLog {
   id: string;
   dateKey: string; // YYYY-MM-DD
-  timestamp: string; // ISO
+  timestamp: string; // ISO (single sip time, or interval end time)
+  intervalStartISO?: string; // Optional ISO start time for interval/bottle check-ins
   drinkTypeId: string;
   volumeMl: number;
   note?: string;
@@ -111,6 +114,8 @@ export interface SleepSession {
   durationMin: number;
   quality: SleepQuality;
   notes?: string;
+  goalDurationMinAtLog?: number; // Active sleep duration goal (min) when logged
+  goalWakeTimeAtLog?: string; // Active wake-up goal (HH:mm) when logged
   updatedAt: string;
   deletedAt?: string;
 }
@@ -258,11 +263,14 @@ export interface SleepEvaluation {
   latestWakeShiftMin?: number; // + = woke later than target wakeTime
   avgWakeShiftMin?: number;
   wakeAlignmentStatus?: 'on-target' | 'slightly-late' | 'late' | 'early';
+  evaluatedWakeGoalHHmm?: string;
   bedtimeDriftDirection?: 'steady' | 'later' | 'earlier' | 'irregular';
   latestBedtimeShiftMin?: number;
   recoveryNudgeMin?: number;
   recommendedBedTimeHHmm?: string;
   morningLightRange?: string;
   windDownStartHHmm?: string;
+  latestIsWeekendOffDay?: boolean;
+  weekendRestCount?: number;
   recommendations: string[];
 }

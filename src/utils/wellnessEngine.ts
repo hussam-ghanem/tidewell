@@ -172,6 +172,60 @@ export function computeDailyGoalMl(
   };
 }
 
+export function getProfileSleepGoalMin(profile: Pick<UserProfile, 'sleepGoalHours'>): number {
+  const hrs = Number(profile.sleepGoalHours);
+  if (!Number.isFinite(hrs) || hrs < 5 || hrs > 11) return 450;
+  return Math.round(hrs * 60);
+}
+
+export const DEFAULT_WEEKEND_DAYS = [5, 6, 0]; // Friday, Saturday, Sunday
+
+export function getWeekendDays(
+  profile: Pick<UserProfile, 'weekendRelaxedEnabled' | 'weekendDays'>
+): number[] {
+  if (profile.weekendRelaxedEnabled === false) return [];
+  if (!Array.isArray(profile.weekendDays)) return DEFAULT_WEEKEND_DAYS;
+  const seen = new Set<number>();
+  for (const d of profile.weekendDays) {
+    if (Number.isInteger(d) && d >= 0 && d <= 6) seen.add(d);
+  }
+  return Array.from(seen);
+}
+
+export function isWeekendOffDay(
+  dateOrKey: Date | string,
+  profile: Pick<UserProfile, 'weekendRelaxedEnabled' | 'weekendDays'>
+): boolean {
+  const days = getWeekendDays(profile);
+  if (days.length === 0) return false;
+  let d: Date;
+  if (dateOrKey instanceof Date) {
+    d = dateOrKey;
+  } else {
+    d = /^\d{4}-\d{2}-\d{2}$/.test(dateOrKey)
+      ? new Date(`${dateOrKey}T12:00:00`)
+      : new Date(dateOrKey);
+  }
+  if (Number.isNaN(d.getTime())) return false;
+  return days.includes(d.getDay());
+}
+
+export function formatWeekendDaysLabel(days: number[]): string {
+  if (days.length === 0) return 'None';
+  const ordered = [1, 2, 3, 4, 5, 6, 0].filter((d) => days.includes(d));
+  const names = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+  if (ordered.length === 3 && ordered[0] === 5 && ordered[1] === 6 && ordered[2] === 0) {
+    return 'Fri–Sun';
+  }
+  if (ordered.length === 2 && ordered[0] === 6 && ordered[1] === 0) {
+    return 'Sat–Sun';
+  }
+  if (ordered.length === 2 && ordered[0] === 5 && ordered[1] === 6) {
+    return 'Fri–Sat';
+  }
+  return ordered.map((d) => names[d]).join(', ');
+}
+
 /**
  * Generates suggested sleep cycle bedtimes from the user's target wake-up time
  * (using 90-minute sleep cycles + 14 minutes average sleep onset), optionally
@@ -180,63 +234,115 @@ export function computeDailyGoalMl(
 export function computeSleepCycleRecommendations(
   targetWakeHHmm: string,
   recoveryNudgeMin = 0,
-  adaptedBedTimeHHmm?: string
+  adaptedBedTimeHHmm?: string,
+  sleepGoalHours = 7.5
 ): SleepCycleOption[] {
   const safeWake = /^\d{1,2}:\d{2}$/.test(targetWakeHHmm) ? targetWakeHHmm : '07:00';
   const [wh, wm] = safeWake.split(':').map((v) => parseInt(v, 10) || 0);
   const wakeTotalMin = wh * 60 + wm;
   const fallAsleepBuffer = 14;
   const clampedNudge = Math.max(0, Math.min(30, Math.round(recoveryNudgeMin)));
-  const goal5CyclesBed = minutesToHHmm(wakeTotalMin - (5 * 90 + fallAsleepBuffer));
+  const safeGoalHours =
+    Number.isFinite(sleepGoalHours) && sleepGoalHours >= 5.5 && sleepGoalHours <= 10.5
+      ? sleepGoalHours
+      : 7.5;
+  const preferredCycles: 4 | 5 | 6 =
+    safeGoalHours >= 8.25 ? 6 : safeGoalHours <= 6.5 ? 4 : 5;
 
-  let optimalBedHHmm = minutesToHHmm(wakeTotalMin - (5 * 90 + fallAsleepBuffer + clampedNudge));
-  let optimalLabel =
-    clampedNudge > 0
-      ? `Recovery · 7h 30m (+${clampedNudge}m early)`
-      : 'Optimal · 7h 30m';
-  let optimalIsRecovery = clampedNudge > 0;
-  let stepShiftMin: number | undefined = clampedNudge > 0 ? clampedNudge : undefined;
+  const baseBedForCycles = (cycles: number) =>
+    minutesToHHmm(wakeTotalMin - (cycles * 90 + fallAsleepBuffer));
 
-  if (clampedNudge === 0 && adaptedBedTimeHHmm && /^\d{2}:\d{2}$/.test(adaptedBedTimeHHmm)) {
-    const [ah, am] = adaptedBedTimeHHmm.split(':').map(Number);
-    const [gh, gm] = goal5CyclesBed.split(':').map(Number);
-    const diffVsGoal = (((ah * 60 + am - (gh * 60 + gm) + 720) % 1440) + 1440) % 1440 - 720;
-    if (Math.abs(diffVsGoal) >= 10) {
-      optimalBedHHmm = adaptedBedTimeHHmm;
-      if (diffVsGoal > 25) {
-        optimalLabel = 'Step-Back · 7h 30m rhythm';
-        optimalIsRecovery = true;
-      } else {
-        optimalLabel = 'Adapted · 7h 30m rhythm';
+  const buildTargetForPreferred = (cycles: number) => {
+    const goalBed = baseBedForCycles(cycles);
+    let bedHHmm = minutesToHHmm(wakeTotalMin - (cycles * 90 + fallAsleepBuffer + clampedNudge));
+    let label =
+      clampedNudge > 0
+        ? `Recovery · ${cycles * 1.5 === 7.5 ? '7h 30m' : `${cycles * 1.5}h`} (+${clampedNudge}m early)`
+        : cycles === 5
+          ? 'Optimal · 7h 30m'
+          : cycles === 6
+            ? 'Goal · 9h'
+            : 'Goal · 6h';
+    let isRecovery = clampedNudge > 0;
+    let stepShiftMin: number | undefined = clampedNudge > 0 ? clampedNudge : undefined;
+
+    if (clampedNudge === 0 && adaptedBedTimeHHmm && /^\d{2}:\d{2}$/.test(adaptedBedTimeHHmm)) {
+      const [ah, am] = adaptedBedTimeHHmm.split(':').map(Number);
+      const [gh, gm] = goalBed.split(':').map(Number);
+      const diffVsGoal = (((ah * 60 + am - (gh * 60 + gm) + 720) % 1440) + 1440) % 1440 - 720;
+      if (Math.abs(diffVsGoal) >= 10) {
+        bedHHmm = adaptedBedTimeHHmm;
+        const durText = cycles === 5 ? '7h 30m' : `${cycles * 1.5}h`;
+        if (diffVsGoal > 25) {
+          label = `Step-Back · ${durText} rhythm`;
+          isRecovery = true;
+        } else {
+          label = `Adapted · ${durText} rhythm`;
+        }
+        stepShiftMin = diffVsGoal < 0 ? Math.abs(diffVsGoal) : undefined;
       }
-      stepShiftMin = diffVsGoal < 0 ? Math.abs(diffVsGoal) : undefined;
     }
-  }
+
+    return {bedHHmm, label, isRecovery, stepShiftMin};
+  };
+
+  const sixGoal =
+    preferredCycles === 6
+      ? buildTargetForPreferred(6)
+      : {
+          bedHHmm: baseBedForCycles(6),
+          label: clampedNudge > 0 ? 'Catch-Up Tonight · 9h' : 'Deep Recovery · 9h',
+          isRecovery: clampedNudge > 0,
+          stepShiftMin: undefined,
+        };
+
+  const fiveGoal =
+    preferredCycles === 5
+      ? buildTargetForPreferred(5)
+      : {
+          bedHHmm: baseBedForCycles(5),
+          label: 'Balanced · 7h 30m',
+          isRecovery: false,
+          stepShiftMin: undefined,
+        };
+
+  const fourGoal =
+    preferredCycles === 4
+      ? buildTargetForPreferred(4)
+      : {
+          bedHHmm: baseBedForCycles(4),
+          label: 'Minimum · 6h',
+          isRecovery: false,
+          stepShiftMin: undefined,
+        };
 
   return [
     {
       cycles: 6,
       durationHours: 9,
-      bedTimeHHmm: minutesToHHmm(wakeTotalMin - (6 * 90 + fallAsleepBuffer)),
-      label: clampedNudge > 0 ? 'Catch-Up Tonight · 9h' : 'Deep Recovery · 9h',
-      recommended: false,
-      isRecovery: clampedNudge > 0,
+      bedTimeHHmm: sixGoal.bedHHmm,
+      label: sixGoal.label,
+      recommended: preferredCycles === 6,
+      isRecovery: sixGoal.isRecovery,
+      shiftEarlierMin: sixGoal.stepShiftMin,
     },
     {
       cycles: 5,
       durationHours: 7.5,
-      bedTimeHHmm: optimalBedHHmm,
-      label: optimalLabel,
-      recommended: true,
-      isRecovery: optimalIsRecovery,
-      shiftEarlierMin: stepShiftMin,
+      bedTimeHHmm: fiveGoal.bedHHmm,
+      label: fiveGoal.label,
+      recommended: preferredCycles === 5,
+      isRecovery: fiveGoal.isRecovery,
+      shiftEarlierMin: fiveGoal.stepShiftMin,
     },
     {
       cycles: 4,
       durationHours: 6,
-      bedTimeHHmm: minutesToHHmm(wakeTotalMin - (4 * 90 + fallAsleepBuffer)),
-      label: 'Minimum · 6h',
-      recommended: false,
+      bedTimeHHmm: fourGoal.bedHHmm,
+      label: fourGoal.label,
+      recommended: preferredCycles === 4,
+      isRecovery: fourGoal.isRecovery,
+      shiftEarlierMin: fourGoal.stepShiftMin,
     },
   ];
 }
@@ -400,31 +506,49 @@ export function learnSleepSchedule(
 ): LearnedSleepSchedule {
   const daySummaries = summarizeSleepByDay(sessions);
   const mainDays = daySummaries.filter((d) => d.hasMainSleep).slice(0, 14);
-  const cycleRec = computeSleepCycleRecommendations(profile.wakeTime)[1]; // 5-cycle optimal
+  const weekdayMainDays =
+    profile.weekendRelaxedEnabled === false
+      ? mainDays
+      : mainDays.filter((d) => !isWeekendOffDay(d.dateKey, profile));
 
-  if (mainDays.length < 2) {
+  const cycleOptions = computeSleepCycleRecommendations(
+    profile.wakeTime,
+    0,
+    undefined,
+    profile.sleepGoalHours
+  );
+  const cycleRec = cycleOptions.find((c) => c.recommended) ?? cycleOptions[1];
+  const recommendedTargetMin = getProfileSleepGoalMin(profile);
+
+  // Exclude relaxed weekend sleep-ins from altering the learned weekday schedule
+  if (weekdayMainDays.length < 2) {
+    const avgDurationSource = mainDays.length > 0 ? mainDays : daySummaries;
+    const avgDurationMin =
+      avgDurationSource.length > 0
+        ? Math.round(
+            avgDurationSource.reduce((sum, d) => sum + d.totalDurationMin, 0) /
+              avgDurationSource.length
+          )
+        : recommendedTargetMin;
     return {
       hasEnoughData: false,
-      nightsCount: mainDays.length,
+      nightsCount: weekdayMainDays.length,
       learnedBedTimeHHmm: cycleRec.bedTimeHHmm,
       learnedWakeTimeHHmm: profile.wakeTime,
-      avgDurationMin: mainDays[0]?.totalDurationMin ?? daySummaries[0]?.totalDurationMin ?? 450,
-      recommendedTargetMin: 450, // 7h 30m science-backed default
+      avgDurationMin,
+      recommendedTargetMin,
     };
   }
 
-  const avgBedMins = circularMeanMinutes(mainDays.map((d) => d.mainSession.bedTimeISO));
-  const avgWakeMins = circularMeanMinutes(mainDays.map((d) => d.mainSession.wakeTimeISO));
+  const avgBedMins = circularMeanMinutes(weekdayMainDays.map((d) => d.mainSession.bedTimeISO));
+  const avgWakeMins = circularMeanMinutes(weekdayMainDays.map((d) => d.mainSession.wakeTimeISO));
   const avgDurationMin = Math.round(
     mainDays.reduce((sum, d) => sum + d.totalDurationMin, 0) / mainDays.length
   );
 
-  // If user's natural healthy sleep is around 7-8.5h, use at least 7.5h (450m) as baseline health target
-  const recommendedTargetMin = Math.max(450, Math.min(510, Math.round(avgDurationMin / 15) * 15));
-
   return {
     hasEnoughData: true,
-    nightsCount: mainDays.length,
+    nightsCount: weekdayMainDays.length,
     learnedBedTimeHHmm: minutesToHHmm(avgBedMins),
     learnedWakeTimeHHmm: minutesToHHmm(avgWakeMins),
     avgDurationMin,
@@ -468,8 +592,18 @@ function computeAdaptiveSleepGuidance(
   const daySummaries = summarizeSleepByDay(sessions);
   const mainDays = daySummaries.filter((d) => d.hasMainSleep);
   const learned = learnSleepSchedule(sessions, profile);
-  const baseCycle = computeSleepCycleRecommendations(profile.wakeTime)[1];
+  const baseCycles = computeSleepCycleRecommendations(
+    profile.wakeTime,
+    0,
+    undefined,
+    profile.sleepGoalHours
+  );
+  const baseCycle = baseCycles.find((c) => c.recommended) ?? baseCycles[1];
   const cutoffMin = Math.max(0, profile.preSleepCutoffMin ?? 60);
+  const currentGoalMin = getProfileSleepGoalMin(profile);
+  const goalBedForProfileHHmm = minutesToHHmm(
+    hhmmToMinutes(profile.wakeTime) - (currentGoalMin + 14)
+  );
 
   if (mainDays.length === 0) {
     const totalDayRest = daySummaries.slice(0, 7).reduce((s, d) => s + d.totalDurationMin, 0);
@@ -485,34 +619,57 @@ function computeAdaptiveSleepGuidance(
       avgDurationMin: avgDayRest,
       avgSleepDebtMin: 0,
       recoveryNudgeMin: 0,
-      recommendedBedTimeHHmm: baseCycle.bedTimeHHmm,
-      cutoffReason: `${cutoffMin}m before your ${formatTimeShort(baseCycle.bedTimeHHmm)} goal bedtime`,
+      recommendedBedTimeHHmm: goalBedForProfileHHmm,
+      cutoffReason: `${cutoffMin}m before your ${formatTimeShort(goalBedForProfileHHmm)} goal bedtime`,
     };
   }
 
   const recent7 = mainDays.slice(0, 7);
   const latestMainDate = recent7[0].dateKey;
+  const latestIsWeekend = isWeekendOffDay(latestMainDate, profile);
+  const accountableRecent = recent7.filter((d) => !isWeekendOffDay(d.dateKey, profile));
+  const weekendRecent = recent7.filter((d) => isWeekendOffDay(d.dateKey, profile));
+
   // Day-sleep-only days logged AFTER the latest main night count as catch-up credit toward recovery
   const extraDayRecoveryMin = daySummaries
     .filter((d) => !d.hasMainSleep && d.dateKey > latestMainDate)
     .reduce((sum, d) => sum + d.totalDurationMin, 0);
 
-  const targetMin = learned.recommendedTargetMin;
+  // Use each logged day's own historical goal snapshot; missed/late goals on weekend off-days carry zero shortfall
+  const latestDayGoalMin = recent7[0].mainSession.goalDurationMinAtLog ?? currentGoalMin;
   const effectiveLatestTotal = recent7[0].totalDurationMin + extraDayRecoveryMin;
-  const lastNightShortfallMin = Math.max(0, targetMin - effectiveLatestTotal);
+  const lastNightShortfallMin = latestIsWeekend
+    ? 0
+    : Math.max(0, latestDayGoalMin - effectiveLatestTotal);
 
   const totalWindowMin =
     recent7.reduce((sum, d) => sum + d.totalDurationMin, 0) + extraDayRecoveryMin;
   const avgDurationMin = Math.round(totalWindowMin / recent7.length);
-  const avgSleepDebtMin = Math.max(0, targetMin - avgDurationMin);
+
+  // Extra weekend sleep helps pay down prior weekday sleep debt; shorter weekend nights add 0 debt
+  const weekendSurplusMin = weekendRecent.reduce((sum, d) => {
+    const goalMin = d.mainSession.goalDurationMinAtLog ?? currentGoalMin;
+    return sum + Math.max(0, d.totalDurationMin - goalMin);
+  }, 0);
+  const weekdayDebtSum = accountableRecent.reduce(
+    (sum, d) => sum + ((d.mainSession.goalDurationMinAtLog ?? currentGoalMin) - d.totalDurationMin),
+    0
+  );
+  const avgSleepDebtMin =
+    accountableRecent.length > 0
+      ? Math.max(
+          0,
+          Math.round((weekdayDebtSum - extraDayRecoveryMin - weekendSurplusMin) / accountableRecent.length)
+        )
+      : 0;
 
   let recoveryNudgeMin = 0;
-  if (avgSleepDebtMin >= 45 || lastNightShortfallMin >= 75) {
+  if (avgSleepDebtMin >= 45 || (!latestIsWeekend && lastNightShortfallMin >= 75)) {
     const deficit = Math.max(avgSleepDebtMin, lastNightShortfallMin);
     recoveryNudgeMin = Math.min(30, Math.max(15, Math.round((deficit * 0.35) / 5) * 5));
   }
 
-  const targetBedMin = hhmmToMinutes(baseCycle.bedTimeHHmm);
+  const targetBedMin = hhmmToMinutes(goalBedForProfileHHmm);
   const learnedBedMin = hhmmToMinutes(learned.learnedBedTimeHHmm);
   const targetWakeMin = hhmmToMinutes(profile.wakeTime);
   const learnedWakeMin = hhmmToMinutes(learned.learnedWakeTimeHHmm);
@@ -520,7 +677,7 @@ function computeAdaptiveSleepGuidance(
   const wakeShiftVsGoalMin = Math.abs(signedCircularDiffMin(learnedWakeMin, targetWakeMin));
 
   let anchorBedMin = targetBedMin;
-  let cutoffReason = `${cutoffMin}m before your ${formatTimeShort(baseCycle.bedTimeHHmm)} goal bedtime`;
+  let cutoffReason = `${cutoffMin}m before your ${formatTimeShort(goalBedForProfileHHmm)} goal bedtime`;
 
   if (learned.hasEnoughData) {
     if (Math.abs(phaseShiftMin) <= 30 && wakeShiftVsGoalMin <= 30) {
@@ -554,11 +711,13 @@ function computeAdaptiveSleepGuidance(
   }
 
   const recommendedBedTimeHHmm = minutesToHHmm(anchorBedMin);
-  const cycle = computeSleepCycleRecommendations(
+  const adaptedCycles = computeSleepCycleRecommendations(
     profile.wakeTime,
     recoveryNudgeMin,
-    recoveryNudgeMin === 0 ? recommendedBedTimeHHmm : undefined
-  )[1];
+    recoveryNudgeMin === 0 ? recommendedBedTimeHHmm : undefined,
+    profile.sleepGoalHours
+  );
+  const cycle = adaptedCycles.find((c) => c.recommended) ?? adaptedCycles[1];
 
   return {
     daySummaries,
@@ -625,6 +784,55 @@ export function computeBedtimeCutoffStatus(
   };
 }
 
+export function computeHydrationIntervalTimestamps(
+  dateKey: string,
+  startHHmm: string,
+  endHHmm: string
+): {startISO: string | undefined; endISO: string; durationMin: number} {
+  const endDate = new Date(`${dateKey}T12:00:00`);
+  if (/^\d{1,2}:\d{2}$/.test(endHHmm)) {
+    const [eh, em] = endHHmm.split(':').map((n) => parseInt(n, 10) || 0);
+    endDate.setHours(eh, em, 0, 0);
+  }
+  if (!/^\d{1,2}:\d{2}$/.test(startHHmm)) {
+    return {startISO: undefined, endISO: endDate.toISOString(), durationMin: 0};
+  }
+  const [sh, sm] = startHHmm.split(':').map((n) => parseInt(n, 10) || 0);
+  const startDate = new Date(`${dateKey}T12:00:00`);
+  startDate.setHours(sh, sm, 0, 0);
+
+  if (startDate.getTime() === endDate.getTime()) {
+    return {startISO: undefined, endISO: endDate.toISOString(), durationMin: 0};
+  }
+  if (startDate.getTime() > endDate.getTime()) {
+    startDate.setDate(startDate.getDate() - 1);
+  }
+  const durationMin = Math.max(1, Math.round((endDate.getTime() - startDate.getTime()) / 60_000));
+  return {
+    startISO: startDate.toISOString(),
+    endISO: endDate.toISOString(),
+    durationMin,
+  };
+}
+
+function computeLogOverlapFraction(
+  log: HydrationLog,
+  windowStartMs: number,
+  windowEndMs: number,
+  endInclusive = false
+): number {
+  const endMs = new Date(log.timestamp).getTime();
+  if (!Number.isFinite(endMs)) return 0;
+  const startMs = log.intervalStartISO ? new Date(log.intervalStartISO).getTime() : NaN;
+  if (Number.isFinite(startMs) && endMs > startMs + 60_000) {
+    const oStart = Math.max(startMs, windowStartMs);
+    const oEnd = Math.min(endMs, windowEndMs);
+    if (oEnd <= oStart) return 0;
+    return (oEnd - oStart) / (endMs - startMs);
+  }
+  return endMs >= windowStartMs && (endInclusive ? endMs <= windowEndMs : endMs < windowEndMs) ? 1 : 0;
+}
+
 export function computeHydrationPace(
   profile: UserProfile,
   sessions: SleepSession[],
@@ -637,14 +845,16 @@ export function computeHydrationPace(
   const cutoff = computeBedtimeCutoffStatus(profile, sessions, now, isActivelySleeping);
   const wakeToday = parseHHmmToday(profile.wakeTime, now);
 
-  // Check if user logged an actual morning wake-up today (supports early 6:15 AM or late wakes)
+  // Check if user logged an actual morning wake-up today (supports early 6:15 AM or late weekend wakes)
   const todayKeyStr = toDateKey(now);
+  const isTodayWeekend = isWeekendOffDay(now, profile);
+  const maxWakeHour = isTodayWeekend ? 14 : 13;
   const todaySleep = summarizeSleepByDay(sessions).find((d) => d.dateKey === todayKeyStr && d.hasMainSleep);
   let actualWakeToday: Date | null = null;
   if (todaySleep) {
     const w = new Date(todaySleep.latestWakeISO);
     const wh = w.getHours();
-    if (!Number.isNaN(w.getTime()) && wh >= 3 && wh <= 13 && w.getTime() <= now.getTime()) {
+    if (!Number.isNaN(w.getTime()) && wh >= 3 && wh <= maxWakeHour && w.getTime() <= now.getTime()) {
       actualWakeToday = w;
     }
   }
@@ -663,13 +873,14 @@ export function computeHydrationPace(
       : goalBasedEarlyStart
     : goalBasedEarlyStart;
 
-  const elevenThirtyToday = new Date(now);
-  elevenThirtyToday.setHours(11, 30, 0, 0);
+  const morningCutoffAnchor = new Date(now);
+  morningCutoffAnchor.setHours(isTodayWeekend ? 12 : 11, 30, 0, 0);
   const morningEndDate = new Date(
     Math.max(
       wakeToday.getTime() + 150 * 60_000,
       morningStartDate.getTime() + 150 * 60_000,
-      elevenThirtyToday.getTime()
+      actualWakeToday ? actualWakeToday.getTime() + 150 * 60_000 : 0,
+      morningCutoffAnchor.getTime()
     )
   );
 
@@ -682,13 +893,24 @@ export function computeHydrationPace(
     effectiveWakeAnchor.getTime() <= now.getTime() ? effectiveWakeAnchor : addDays(wakeToday, -1);
 
   const thirtyMinAgo = now.getTime() - 30 * 60_000;
-  const recent30MinMl = todayLogs
-    .filter((l) => !l.deletedAt && new Date(l.timestamp).getTime() >= thirtyMinAgo)
-    .reduce((sum, l) => sum + l.volumeMl, 0);
-
-  const loggedMorningDrink = todayLogs.some(
-    (l) => !l.deletedAt && l.volumeMl > 0 && new Date(l.timestamp).getTime() >= morningStartDate.getTime()
+  const recent30MinMl = Math.round(
+    todayLogs
+      .filter((l) => !l.deletedAt && l.volumeMl > 0)
+      .reduce(
+        (sum, l) => sum + l.volumeMl * computeLogOverlapFraction(l, thirtyMinAgo, now.getTime(), true),
+        0
+      )
   );
+
+  const loggedMorningDrink = todayLogs.some((l) => {
+    if (l.deletedAt || l.volumeMl <= 0) return false;
+    const endMs = new Date(l.timestamp).getTime();
+    const startMs = l.intervalStartISO ? new Date(l.intervalStartISO).getTime() : NaN;
+    if (Number.isFinite(startMs) && endMs > startMs + 60_000) {
+      return computeLogOverlapFraction(l, morningStartDate.getTime(), morningEndDate.getTime(), true) > 0;
+    }
+    return endMs >= morningStartDate.getTime();
+  });
 
   const inMorningBoostWindow =
     !isActivelySleeping &&
@@ -757,22 +979,52 @@ export function computeHydrationDayRhythm(
   const cutoffMin = hhmmToMinutes(cutoffTimeHHmm);
   const lateAfternoonMin = Math.max(15 * 60, cutoffMin - 180); // ~3h before cutoff (e.g., 4-7 PM taper)
 
-  let morningMl = 0;
-  let daytimeMl = 0;
-  let eveningMl = 0;
+  let morningRaw = 0;
+  let daytimeRaw = 0;
+  let eveningRaw = 0;
 
   for (const log of todayLogs) {
     if (log.deletedAt || log.volumeMl <= 0) continue;
+    const endDate = new Date(log.timestamp);
+    const endMs = endDate.getTime();
+    if (!Number.isFinite(endMs)) continue;
+
+    const startMs = log.intervalStartISO ? new Date(log.intervalStartISO).getTime() : NaN;
+    if (Number.isFinite(startMs) && endMs > startMs + 60_000) {
+      const dayStart = new Date(endDate);
+      dayStart.setHours(0, 0, 0, 0);
+      const noon = new Date(dayStart);
+      noon.setHours(12, 0, 0, 0);
+      const taper = new Date(dayStart.getTime() + lateAfternoonMin * 60_000);
+      const dayEnd = new Date(dayStart);
+      dayEnd.setDate(dayEnd.getDate() + 1);
+
+      const mFrac = computeLogOverlapFraction(log, dayStart.getTime(), noon.getTime());
+      const dFrac = computeLogOverlapFraction(log, noon.getTime(), taper.getTime());
+      const eFrac = computeLogOverlapFraction(log, taper.getTime(), dayEnd.getTime());
+      const fracSum = mFrac + dFrac + eFrac;
+
+      if (fracSum > 0) {
+        morningRaw += log.volumeMl * (mFrac / fracSum);
+        daytimeRaw += log.volumeMl * (dFrac / fracSum);
+        eveningRaw += log.volumeMl * (eFrac / fracSum);
+        continue;
+      }
+    }
+
     const m = localMinutesOfDay(log.timestamp);
     if (m < 12 * 60) {
-      morningMl += log.volumeMl;
+      morningRaw += log.volumeMl;
     } else if (m < lateAfternoonMin) {
-      daytimeMl += log.volumeMl;
+      daytimeRaw += log.volumeMl;
     } else {
-      eveningMl += log.volumeMl;
+      eveningRaw += log.volumeMl;
     }
   }
 
+  const morningMl = Math.round(morningRaw);
+  const daytimeMl = Math.round(daytimeRaw);
+  const eveningMl = Math.round(eveningRaw);
   const frontTotal = morningMl + daytimeMl;
   const totalLogged = frontTotal + eveningMl;
   const targetBeforeMidAfternoonPct = 65;
@@ -883,53 +1135,92 @@ export function evaluateSleepHealth(
     };
   }
 
-  const targetMin = learned.recommendedTargetMin;
+  const currentGoalMin = getProfileSleepGoalMin(profile);
   const lastNight = recent7[0];
+  const latestIsWeekend = isWeekendOffDay(lastNight.dateKey, profile);
+  const weekendDaysInRecent = recent7.filter((d) => isWeekendOffDay(d.dateKey, profile));
+  const accountableDays = recent7.filter((d) => !isWeekendOffDay(d.dateKey, profile));
+  const weekendLabel = formatWeekendDaysLabel(getWeekendDays(profile));
+
+  if (accountableDays.length === 0) {
+    const weekendDayText = `${weekendDaysInRecent.length} relaxed ${weekendDaysInRecent.length === 1 ? 'day' : 'days'} (${weekendLabel})`;
+    return {
+      verdict: 'on-track',
+      headline: 'Weekend rest mode · Sleep in freely',
+      summary: `Logged ${weekendDayText} averaging ${formatDuration(avgDurationMin)} — waking late, sleeping extra, or missing weekday goals on off-days won't lower your score.`,
+      lastNightShortfallMin: 0,
+      avgDurationMin,
+      avgSleepDebtMin: 0,
+      bedtimeSpreadMin: 0,
+      wakeSpreadMin: 0,
+      targetHitRatePct: 100,
+      regularityScore: 100,
+      latestWakeShiftMin: 0,
+      avgWakeShiftMin: 0,
+      wakeAlignmentStatus: 'on-target',
+      evaluatedWakeGoalHHmm: profile.wakeTime,
+      bedtimeDriftDirection: 'steady',
+      latestBedtimeShiftMin: 0,
+      recoveryNudgeMin: 0,
+      recommendedBedTimeHHmm,
+      morningLightRange,
+      windDownStartHHmm,
+      latestIsWeekendOffDay: true,
+      weekendRestCount: weekendDaysInRecent.length,
+      recommendations: [
+        `Relaxed ${weekendLabel} schedule is active — extra sleep and later wake-ups on off-days carry zero penalties.`,
+        `When returning to workdays, aim near ${formatTimeShort(recommendedBedTimeHHmm)} to wake smoothly at ${formatTimeShort(profile.wakeTime)}.`,
+      ],
+    };
+  }
+
+  const latestAccountable = accountableDays[0];
+  const latestDayTargetMin = latestAccountable.mainSession.goalDurationMinAtLog ?? currentGoalMin;
+  const latestDayWakeHHmm = latestAccountable.mainSession.goalWakeTimeAtLog ?? profile.wakeTime;
   const effectiveLastTotal = lastNight.totalDurationMin + extraDayRecoveryMin;
-  const hitCount = recent7.filter((d, idx) => {
-    const credit = idx === 0 ? extraDayRecoveryMin : 0;
-    return d.totalDurationMin + credit >= targetMin - 20;
+  const hitCount = accountableDays.filter((d, idx) => {
+    const credit = idx === 0 && !latestIsWeekend ? extraDayRecoveryMin : 0;
+    const dayTargetMin = d.mainSession.goalDurationMinAtLog ?? currentGoalMin;
+    return d.totalDurationMin + credit >= dayTargetMin - 20;
   }).length;
-  const targetHitRatePct = Math.round((hitCount / recent7.length) * 100);
+  const targetHitRatePct = Math.round((hitCount / accountableDays.length) * 100);
 
-  const baseCycle = computeSleepCycleRecommendations(profile.wakeTime)[1];
-  const [cycleBedH, cycleBedM] = baseCycle.bedTimeHHmm.split(':').map((v) => parseInt(v, 10) || 0);
-  const targetBedMin = cycleBedH * 60 + cycleBedM;
-  const bedIsos = recent7.map((d) => d.mainSession.bedTimeISO);
-  const wakeIsos = recent7.map((d) => d.mainSession.wakeTimeISO);
+  const bedIsos = accountableDays.map((d) => d.mainSession.bedTimeISO);
+  const wakeIsos = accountableDays.map((d) => d.mainSession.wakeTimeISO);
+  const latestDayGoalBedMin = hhmmToMinutes(latestDayWakeHHmm) - (latestDayTargetMin + 14);
 
-  // Prior nights (excluding latest) give an anchor so adding/editing last night immediately reveals bedtime drift
+  // Prior weekday nights give an anchor so Fri–Sun late nights never trigger Monday-morning drift warnings
   const priorBedMeanMin =
-    recent7.length >= 2
+    accountableDays.length >= 2
       ? circularMeanMinutes(bedIsos.slice(1))
-      : targetBedMin;
+      : latestDayGoalBedMin;
 
   const bedDispersion = computeCircularDispersion(bedIsos, priorBedMeanMin);
-  const wakeDispersion = computeCircularDispersion(wakeIsos, targetWakeMin);
+  const wakeDispersion = computeCircularDispersion(wakeIsos, hhmmToMinutes(latestDayWakeHHmm));
 
-  // Measure how far actual wake times deviate from the user's stated wake goal
-  const latestWakeShiftMin = Math.round(
-    signedCircularDiffMin(localMinutesOfDay(wakeIsos[0]), targetWakeMin)
-  );
-  const avgWakeShiftMin = Math.round(
-    signedCircularDiffMin(wakeDispersion.meanMin, targetWakeMin)
-  );
+  // Measure each workday's wake time against the wake goal active when that session was logged
+  const wakeShifts = accountableDays.map((d) => {
+    const goalWakeForDayMin = hhmmToMinutes(d.mainSession.goalWakeTimeAtLog ?? profile.wakeTime);
+    return signedCircularDiffMin(localMinutesOfDay(d.mainSession.wakeTimeISO), goalWakeForDayMin);
+  });
+  const latestWakeShiftMin = Math.round(wakeShifts[0]);
+  const avgWakeShiftMin = Math.round(wakeShifts.reduce((s, x) => s + x, 0) / wakeShifts.length);
 
-  // When only 1 night exists, measure drift directly vs ideal target bed/wake times
+  // When only 1 weekday night exists, measure drift directly vs the bed/wake goal active on that day
   const singleNightBedShift = Math.abs(
-    signedCircularDiffMin(localMinutesOfDay(bedIsos[0]), targetBedMin)
+    signedCircularDiffMin(localMinutesOfDay(bedIsos[0]), latestDayGoalBedMin)
   );
-  const bedtimeDriftMin = recent7.length >= 2 ? bedDispersion.stdDevMin : singleNightBedShift;
+  const bedtimeDriftMin = accountableDays.length >= 2 ? bedDispersion.stdDevMin : singleNightBedShift;
   const wakeDriftMin =
-    recent7.length >= 2 ? wakeDispersion.stdDevMin : Math.abs(latestWakeShiftMin);
+    accountableDays.length >= 2 ? wakeDispersion.stdDevMin : Math.abs(latestWakeShiftMin);
 
   // Keep bedtimeSpreadMin = 2 * stdDev so ±(spread/2) in UI & charts cleanly shows true ±SD drift
   const bedtimeSpreadMin = bedtimeDriftMin * 2;
   const wakeSpreadMin = wakeDriftMin * 2;
   const latestShift =
-    recent7.length >= 2
+    accountableDays.length >= 2
       ? bedDispersion.latestShiftMin
-      : signedCircularDiffMin(localMinutesOfDay(bedIsos[0]), targetBedMin);
+      : signedCircularDiffMin(localMinutesOfDay(bedIsos[0]), latestDayGoalBedMin);
 
   let bedtimeDriftDirection: SleepEvaluation['bedtimeDriftDirection'] = 'steady';
   if (Math.abs(latestShift) >= 35) {
@@ -938,7 +1229,7 @@ export function evaluateSleepHealth(
     bedtimeDriftDirection = 'irregular';
   }
 
-  // Classify wake goal alignment honestly (fixes late wakeups falsely reporting "good timing")
+  // Classify wake goal alignment honestly against historical weekday wake goals
   const peakLateWakeMin = Math.max(latestWakeShiftMin, avgWakeShiftMin);
   let wakeAlignmentStatus: SleepEvaluation['wakeAlignmentStatus'] = 'on-target';
   if (peakLateWakeMin >= 70) {
@@ -949,7 +1240,7 @@ export function evaluateSleepHealth(
     wakeAlignmentStatus = 'early';
   }
 
-  // Sleep Regularity Index (0-100): rewards consistent bed/wake within +/-30m and hitting wake goal
+  // Sleep Regularity Index (0-100) across workdays
   const regPenalty =
     bedtimeDriftMin * 0.45 +
     wakeDriftMin * 0.45 +
@@ -958,40 +1249,47 @@ export function evaluateSleepHealth(
   const regularityScore = Math.max(0, Math.min(100, Math.round(100 - regPenalty)));
 
   const recommendations: string[] = [];
+  if (latestIsWeekend) {
+    recommendations.push(
+      `Latest sleep (${formatDuration(lastNight.totalDurationMin)}, woke ${formatTimeShort(lastNight.mainSession.wakeTimeISO)}) is on your relaxed ${weekendLabel} weekend — late wake-ups, extra sleep, or missed weekday goals carry no penalty.`
+    );
+  }
   if (lastNightShortfallMin >= 30) {
     const recoveryPhrase =
       recoveryNudgeMin > 0
         ? `Tonight's bedtime target gently shifted ${recoveryNudgeMin}m earlier (${formatTimeShort(recommendedBedTimeHHmm)}) so you catch up steadily without throwing off your clock.`
         : `Aim for bed ~30m earlier tonight (${formatTimeShort(recommendedBedTimeHHmm)}).`;
     recommendations.push(
-      `Your latest rest totaled ${formatDuration(effectiveLastTotal)}—${formatDuration(lastNightShortfallMin)} short of your ${formatDuration(targetMin)} target. ${recoveryPhrase}`
+      `Your latest rest totaled ${formatDuration(effectiveLastTotal)}—${formatDuration(lastNightShortfallMin)} short of your ${formatDuration(latestDayTargetMin)} target. ${recoveryPhrase}`
     );
   }
   if (peakLateWakeMin >= 40) {
     recommendations.push(
-      `You woke ${formatDuration(peakLateWakeMin)} later than your ${formatTimeShort(profile.wakeTime)} goal (avg ${formatTimeShort(learned.learnedWakeTimeHHmm)}). Anchor waking closer to ${formatTimeShort(profile.wakeTime)} with bright light (${morningLightRange}) or update your wake target if your schedule moved.`
+      `On weekdays you woke ${formatDuration(peakLateWakeMin)} later than your ${formatTimeShort(latestDayWakeHHmm)} goal (avg ${formatTimeShort(learned.learnedWakeTimeHHmm)}). Anchor waking closer to ${formatTimeShort(profile.wakeTime)} with bright light (${morningLightRange}) or update your wake target.`
     );
   }
   if (bedtimeDriftMin >= 30 || Math.abs(latestShift) >= 45) {
     const dirPhrase =
       bedtimeDriftDirection === 'later'
-        ? `latest bedtime drifted ${formatDuration(Math.abs(latestShift))} later`
+        ? `latest weekday bedtime drifted ${formatDuration(Math.abs(latestShift))} later`
         : bedtimeDriftDirection === 'earlier'
-          ? `latest bedtime shifted ${formatDuration(Math.abs(latestShift))} earlier`
-          : `bedtime varied ±${formatDuration(bedtimeDriftMin)} across recent nights`;
+          ? `latest weekday bedtime shifted ${formatDuration(Math.abs(latestShift))} earlier`
+          : `weekday bedtime varied ±${formatDuration(bedtimeDriftMin)} across recent nights`;
     recommendations.push(
       `Your ${dirPhrase}. Keeping bedtime within ±30m of ${formatTimeShort(recommendedBedTimeHHmm)} improves deep & REM sleep.`
     );
   }
   if (avgSleepDebtMin >= 35) {
     recommendations.push(
-      `Your ${recent7.length}-night average (${formatDuration(avgDurationMin)}) leaves ${formatDuration(avgSleepDebtMin)}/day sleep debt. Aim for ${formatTimeShort(recommendedBedTimeHHmm)} tonight (or a 6-cycle 9h catch-up night) while keeping your wake time fixed.`
+      `Your weekday average leaves ${formatDuration(avgSleepDebtMin)}/day sleep debt. Aim for ${formatTimeShort(recommendedBedTimeHHmm)} tonight (or a 6-cycle 9h catch-up night) while keeping your wake time fixed.`
     );
   }
 
   let verdict: SleepEvaluation['verdict'] = 'on-track';
-  let headline = 'Sleep schedule is consistent and well rested';
-  let summary = `Usual window ${formatTimeShort(learned.learnedBedTimeHHmm)} → ${formatTimeShort(learned.learnedWakeTimeHHmm)} · Averaging ${formatDuration(avgDurationMin)} · Regularity ${regularityScore}%.`;
+  let headline = latestIsWeekend
+    ? `Weekend rest mode · ${weekendLabel} off-day`
+    : 'Sleep schedule is consistent and well rested';
+  let summary = `Weekday window ${formatTimeShort(learned.learnedBedTimeHHmm)} → ${formatTimeShort(learned.learnedWakeTimeHHmm)} · Averaging ${formatDuration(avgDurationMin)} · Regularity ${regularityScore}%.`;
 
   const severeDrift =
     bedtimeDriftMin >= 60 ||
@@ -1009,41 +1307,41 @@ export function evaluateSleepHealth(
     if (lastNightShortfallMin >= 45 && (bedtimeDriftMin >= 60 || Math.abs(latestShift) >= 90)) {
       headline = `Slept ${formatDuration(lastNightShortfallMin)} less · bedtime shifted ${formatDuration(Math.abs(latestShift))} ${latestShift >= 0 ? 'later' : 'earlier'}`;
     } else if (wakeAlignmentStatus === 'late' && lastNightShortfallMin < 45 && Math.abs(latestShift) < 90) {
-      headline = `Waking ${formatDuration(peakLateWakeMin)} past your ${formatTimeShort(profile.wakeTime)} goal`;
+      headline = `Waking ${formatDuration(peakLateWakeMin)} past your ${formatTimeShort(latestDayWakeHHmm)} weekday goal`;
     } else if (lastNightShortfallMin >= 45) {
       headline = `You slept ${formatDuration(lastNightShortfallMin)} less than target`;
     } else if (bedtimeDriftDirection === 'later') {
-      headline = `Bedtime drifted ${formatDuration(Math.abs(latestShift))} later (±${formatDuration(bedtimeDriftMin)})`;
+      headline = `Weekday bedtime drifted ${formatDuration(Math.abs(latestShift))} later (±${formatDuration(bedtimeDriftMin)})`;
     } else if (bedtimeDriftDirection === 'earlier') {
-      headline = `Bedtime shifted ${formatDuration(Math.abs(latestShift))} earlier (±${formatDuration(bedtimeDriftMin)})`;
+      headline = `Weekday bedtime shifted ${formatDuration(Math.abs(latestShift))} earlier (±${formatDuration(bedtimeDriftMin)})`;
     } else {
-      headline = `High sleep timing drift (±${formatDuration(Math.max(bedtimeDriftMin, wakeDriftMin))})`;
+      headline = `High weekday timing drift (±${formatDuration(Math.max(bedtimeDriftMin, wakeDriftMin))})`;
     }
     summary =
       recoveryNudgeMin > 0
         ? `Averaging ${formatDuration(avgDurationMin)} across ${recent7.length} ${recent7.length === 1 ? 'night' : 'nights'} · Tonight's bedtime nudged ${recoveryNudgeMin}m earlier (${formatTimeShort(recommendedBedTimeHHmm)}).`
         : wakeAlignmentStatus === 'late'
-          ? `Waking around ${formatTimeShort(learned.learnedWakeTimeHHmm)} vs ${formatTimeShort(profile.wakeTime)} goal · Step bedtime toward ${formatTimeShort(recommendedBedTimeHHmm)} tonight.`
+          ? `Weekday wake around ${formatTimeShort(learned.learnedWakeTimeHHmm)} vs ${formatTimeShort(latestDayWakeHHmm)} goal · Step bedtime toward ${formatTimeShort(recommendedBedTimeHHmm)} tonight.`
           : `Averaging ${formatDuration(avgDurationMin)} across ${recent7.length} ${recent7.length === 1 ? 'night' : 'nights'} · Regularity ${regularityScore}%.`;
   } else if (avgSleepDebtMin >= 20 || moderateDrift || lastNightShortfallMin >= 30) {
     verdict = 'minor-drift';
     if (lastNightShortfallMin >= 30) {
       headline = `Slightly short last night (-${formatDuration(lastNightShortfallMin)})`;
     } else if (wakeAlignmentStatus === 'slightly-late') {
-      headline = `Waking ~${formatDuration(peakLateWakeMin)} past your ${formatTimeShort(profile.wakeTime)} target`;
+      headline = `Waking ~${formatDuration(peakLateWakeMin)} past your ${formatTimeShort(latestDayWakeHHmm)} weekday target`;
     } else if (bedtimeDriftDirection === 'later') {
-      headline = `Bedtime drifting slightly later (±${formatDuration(bedtimeDriftMin)})`;
+      headline = `Weekday bedtime drifting slightly later (±${formatDuration(bedtimeDriftMin)})`;
     } else if (bedtimeDriftDirection === 'earlier') {
-      headline = `Bedtime shifted slightly earlier (±${formatDuration(bedtimeDriftMin)})`;
+      headline = `Weekday bedtime shifted slightly earlier (±${formatDuration(bedtimeDriftMin)})`;
     } else {
-      headline = `Minor sleep timing drift (±${formatDuration(Math.max(bedtimeDriftMin, wakeDriftMin))})`;
+      headline = `Minor weekday timing drift (±${formatDuration(Math.max(bedtimeDriftMin, wakeDriftMin))})`;
     }
     summary = `Averaging ${formatDuration(avgDurationMin)} · Anchor bedtime around ${formatTimeShort(recommendedBedTimeHHmm)} · Regularity ${regularityScore}%.`;
   }
 
   if (recommendations.length === 0) {
     recommendations.push(
-      `Your bedtime (${formatTimeShort(learned.learnedBedTimeHHmm)}) and wake-up (${formatTimeShort(learned.learnedWakeTimeHHmm)}) align cleanly with your ${formatTimeShort(profile.wakeTime)} goal.`
+      `Your weekday bedtime (${formatTimeShort(learned.learnedBedTimeHHmm)}) and wake-up (${formatTimeShort(learned.learnedWakeTimeHHmm)}) align cleanly.`
     );
   }
 
@@ -1061,12 +1359,15 @@ export function evaluateSleepHealth(
     latestWakeShiftMin,
     avgWakeShiftMin,
     wakeAlignmentStatus,
+    evaluatedWakeGoalHHmm: latestDayWakeHHmm,
     bedtimeDriftDirection,
     latestBedtimeShiftMin: latestShift,
     recoveryNudgeMin,
     recommendedBedTimeHHmm,
     morningLightRange,
     windDownStartHHmm,
+    latestIsWeekendOffDay: latestIsWeekend,
+    weekendRestCount: weekendDaysInRecent.length,
     recommendations,
   };
 }
@@ -1272,7 +1573,8 @@ export function buildOvertimeSeriesRange(
       sleepDurationMin: daySleepSummary?.totalDurationMin ?? 0,
       sleepBedOffsetMin,
       sleepWakeOffsetMin,
-      sleepGoalMin: learned.recommendedTargetMin,
+      sleepGoalMin:
+        daySleepSummary?.mainSession.goalDurationMinAtLog ?? learned.recommendedTargetMin,
       workedOut: dayWorkouts.length > 0,
       workoutDurationMin: dayWorkouts.reduce((s, w) => s + (w.durationMin ?? 45), 0),
     });

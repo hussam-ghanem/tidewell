@@ -249,7 +249,7 @@ const AppShell: React.FC = () => {
             animate={{opacity: 1, y: 0, scale: 1}}
             exit={{opacity: 0, y: 14, scale: 0.96}}
             transition={{duration: 0.2, ease: [0.16, 1, 0.3, 1]}}
-            className="fixed bottom-[calc(4.75rem+env(safe-area-inset-bottom))] md:bottom-6 right-4 left-4 sm:left-auto sm:min-w-[300px] z-50 rounded-2xl bg-slate-900 dark:bg-slate-800 text-white px-4 py-3 shadow-2xl flex items-center justify-between gap-3"
+            className="fixed bottom-[calc(4.75rem+env(safe-area-inset-bottom))] md:bottom-6 right-4 left-4 sm:left-auto sm:min-w-[300px] z-[45] rounded-2xl bg-slate-900 dark:bg-slate-800 text-white px-4 py-3 shadow-2xl flex items-center justify-between gap-3"
           >
             <span className="text-xs font-medium">{toast.message}</span>
             <div className="flex items-center gap-2 shrink-0">

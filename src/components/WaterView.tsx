@@ -16,6 +16,7 @@ import {HydrationLog} from '../types/wellness';
 import {
   addDays,
   computeHydrationDayRhythm,
+  computeHydrationIntervalTimestamps,
   displayToMl,
   formatTimeAgo,
   formatTimeShort,
@@ -27,6 +28,86 @@ import {LiquidGauge} from './LiquidGauge';
 
 interface WaterViewProps {
   onOpenSettings: (initialTab?: 'profile' | 'drinks' | 'reminders' | 'backup') => void;
+}
+
+type IntervalMeasureMode = 'direct' | 'bottle';
+
+interface BottleAnchorState {
+  capacityMl: number;
+  startLevel: number;
+  startTimeHHmm: string;
+  startDateKey: string;
+  intervalMeasureMode?: IntervalMeasureMode;
+}
+
+const BOTTLE_CFG_STORAGE_KEY = 'tidewell_bottle_cfg_v1';
+
+const DIRECT_INTERVAL_PRESETS_ML = [200, 300, 500, 750, 1000];
+
+const START_LEVELS: Array<{value: number; label: string}> = [
+  {value: 1, label: 'Full'},
+  {value: 0.75, label: '3/4'},
+  {value: 0.5, label: '1/2'},
+  {value: 0.25, label: '1/4'},
+];
+
+const END_LEVELS: Array<{value: number; label: string}> = [
+  {value: 0.75, label: '3/4'},
+  {value: 0.5, label: '1/2'},
+  {value: 0.25, label: '1/4'},
+  {value: 0, label: 'Empty'},
+];
+
+function formatHHmmFromDate(d: Date): string {
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+}
+
+function readBottleAnchor(now: Date): BottleAnchorState {
+  const todayKey = toDateKey(now);
+  const twoHoursAgo = new Date(now.getTime() - 120 * 60_000);
+  const fallbackStartHHmm =
+    toDateKey(twoHoursAgo) === todayKey ? formatHHmmFromDate(twoHoursAgo) : '08:00';
+  const fallback: BottleAnchorState = {
+    capacityMl: 1000,
+    startLevel: 1,
+    startTimeHHmm: fallbackStartHHmm,
+    startDateKey: todayKey,
+    intervalMeasureMode: 'bottle',
+  };
+  if (typeof window === 'undefined') return fallback;
+  try {
+    const raw = window.localStorage.getItem(BOTTLE_CFG_STORAGE_KEY);
+    if (!raw) return fallback;
+    const parsed = JSON.parse(raw) as Partial<BottleAnchorState>;
+    const sameDay = parsed.startDateKey === todayKey;
+    return {
+      capacityMl:
+        typeof parsed.capacityMl === 'number' && parsed.capacityMl >= 100
+          ? parsed.capacityMl
+          : 1000,
+      startLevel:
+        sameDay && typeof parsed.startLevel === 'number' && parsed.startLevel > 0
+          ? parsed.startLevel
+          : 1,
+      startTimeHHmm:
+        sameDay && typeof parsed.startTimeHHmm === 'string' && /^\d{2}:\d{2}$/.test(parsed.startTimeHHmm)
+          ? parsed.startTimeHHmm
+          : fallbackStartHHmm,
+      startDateKey: todayKey,
+      intervalMeasureMode: parsed.intervalMeasureMode === 'direct' ? 'direct' : 'bottle',
+    };
+  } catch {
+    return fallback;
+  }
+}
+
+function writeBottleAnchor(anchor: BottleAnchorState): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(BOTTLE_CFG_STORAGE_KEY, JSON.stringify(anchor));
+  } catch {
+    // Ignore storage errors
+  }
 }
 
 export const WaterView: React.FC<WaterViewProps> = ({onOpenSettings}) => {
@@ -56,13 +137,21 @@ export const WaterView: React.FC<WaterViewProps> = ({onOpenSettings}) => {
     [snapshot.drinks]
   );
 
-  // Custom / Forgotten Day Drink Modal State
+  // Custom / Interval Drink Modal State
   const [showCustomModal, setShowCustomModal] = useState(false);
+  const [modalMode, setModalMode] = useState<'single' | 'bottle'>('single');
+  const [intervalMeasureMode, setIntervalMeasureMode] = useState<IntervalMeasureMode>('bottle');
   const [selectedDrinkId, setSelectedDrinkId] = useState<string>('water');
   const [customAmountInput, setCustomAmountInput] = useState<string>(unit === 'oz' ? '10' : '300');
   const [customDateInput, setCustomDateInput] = useState<string>(() => toDateKey());
   const [customTimeInput, setCustomTimeInput] = useState<string>('');
   const [customNote, setCustomNote] = useState<string>('');
+
+  // Unlabeled Bottle Interval Estimator State
+  const [bottleCapInput, setBottleCapInput] = useState<string>(unit === 'oz' ? '32' : '1000');
+  const [bottleStartLevel, setBottleStartLevel] = useState<number>(1);
+  const [bottleEndLevel, setBottleEndLevel] = useState<number>(0.5);
+  const [bottleStartTimeInput, setBottleStartTimeInput] = useState<string>('09:00');
 
   // Edit Existing Log Modal State
   const [editingLog, setEditingLog] = useState<HydrationLog | null>(null);
@@ -70,6 +159,7 @@ export const WaterView: React.FC<WaterViewProps> = ({onOpenSettings}) => {
   const [editDrinkId, setEditDrinkId] = useState<string>('');
   const [editDateKey, setEditDateKey] = useState<string>('');
   const [editTimeHHmm, setEditTimeHHmm] = useState<string>('');
+  const [editStartTimeHHmm, setEditStartTimeHHmm] = useState<string>('');
 
   const lastDrinkObj = lastHydrationLog
     ? snapshot.drinks.find((d) => d.id === lastHydrationLog.drinkTypeId)
@@ -87,39 +177,146 @@ export const WaterView: React.FC<WaterViewProps> = ({onOpenSettings}) => {
     [todayLogs, totalGoalMl, cutoffStatus.cutoffTimeFormatted]
   );
 
-  const openCustomModal = (defaultToYesterday = false) => {
+  const applyBottleEstimate = (capMl: number, startLvl: number, endLvl: number) => {
+    const dropFrac = Math.max(0.05, startLvl - endLvl);
+    const estMl = Math.max(25, Math.round((capMl * dropFrac) / 25) * 25);
+    setCustomAmountInput(mlToDisplay(estMl, unit, false));
+  };
+
+  const openCustomModal = (defaultToYesterday = false, initialMode: 'single' | 'bottle' = 'single') => {
     const defaultDrink =
       (defaultCup && activeDrinks.find((d) => d.id === defaultCup.drinkTypeId)) ??
       activeDrinks[0] ??
       snapshot.drinks[0];
     const initialVolMl = defaultCup ? defaultCup.volumeMl : defaultDrink.defaultVolumeMl;
     const baseDate = defaultToYesterday ? addDays(now, -1) : now;
-    setSelectedDrinkId(defaultDrink.id);
-    setCustomAmountInput(mlToDisplay(initialVolMl, unit, false));
+    const savedBottle = readBottleAnchor(now);
+    const defaultEndLvl = savedBottle.startLevel > 0.5 ? 0.5 : 0;
+    const savedMeasureMode = savedBottle.intervalMeasureMode ?? 'bottle';
+
+    setModalMode(initialMode);
+    setIntervalMeasureMode(savedMeasureMode);
+    setSelectedDrinkId(initialMode === 'bottle' ? 'water' : defaultDrink.id);
     setCustomDateInput(toDateKey(baseDate));
-    setCustomTimeInput(
-      defaultToYesterday
-        ? '14:00'
-        : `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`
-    );
+    setCustomTimeInput(defaultToYesterday ? '14:00' : formatHHmmFromDate(now));
     setCustomNote('');
+
+    setBottleCapInput(mlToDisplay(savedBottle.capacityMl, unit, false));
+    setBottleStartLevel(savedBottle.startLevel);
+    setBottleEndLevel(defaultEndLvl);
+    setBottleStartTimeInput(defaultToYesterday ? '10:00' : savedBottle.startTimeHHmm);
+
+    if (initialMode === 'bottle') {
+      if (savedMeasureMode === 'bottle') {
+        applyBottleEstimate(savedBottle.capacityMl, savedBottle.startLevel, defaultEndLvl);
+      } else {
+        setCustomAmountInput(mlToDisplay(500, unit, false));
+      }
+    } else {
+      setCustomAmountInput(mlToDisplay(initialVolMl, unit, false));
+    }
     setShowCustomModal(true);
   };
+
+  const switchModalMode = (nextMode: 'single' | 'bottle') => {
+    setModalMode(nextMode);
+    if (nextMode === 'bottle') {
+      if (intervalMeasureMode === 'bottle') {
+        const capNum = parseFloat(bottleCapInput);
+        const capMl = Number.isFinite(capNum) && capNum > 0 ? displayToMl(capNum, unit) : 1000;
+        applyBottleEstimate(capMl, bottleStartLevel, bottleEndLevel);
+      } else if (!parseFloat(customAmountInput)) {
+        setCustomAmountInput(mlToDisplay(500, unit, false));
+      }
+    } else {
+      const drink = activeDrinks.find((d) => d.id === selectedDrinkId) ?? snapshot.drinks[0];
+      setCustomAmountInput(mlToDisplay(drink.defaultVolumeMl, unit, false));
+    }
+  };
+
+  const switchIntervalMeasureMode = (nextMeasure: IntervalMeasureMode) => {
+    setIntervalMeasureMode(nextMeasure);
+    if (nextMeasure === 'bottle') {
+      const capNum = parseFloat(bottleCapInput);
+      const capMl = Number.isFinite(capNum) && capNum > 0 ? displayToMl(capNum, unit) : 1000;
+      applyBottleEstimate(capMl, bottleStartLevel, bottleEndLevel);
+    } else {
+      const cur = parseFloat(customAmountInput);
+      if (!Number.isFinite(cur) || cur <= 0) {
+        setCustomAmountInput(mlToDisplay(500, unit, false));
+      }
+    }
+  };
+
+  const intervalPreview = useMemo(
+    () =>
+      computeHydrationIntervalTimestamps(
+        customDateInput || toDateKey(now),
+        bottleStartTimeInput,
+        customTimeInput
+      ),
+    [customDateInput, bottleStartTimeInput, customTimeInput, now]
+  );
+
+  const bottleSpanLabel = useMemo(() => {
+    if (!intervalPreview.startISO || intervalPreview.durationMin <= 0) {
+      return '';
+    }
+    const h = Math.floor(intervalPreview.durationMin / 60);
+    const m = intervalPreview.durationMin % 60;
+    return h > 0 ? `${h}h ${m}m interval` : `${m}m interval`;
+  }, [intervalPreview]);
 
   const handleCustomSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     const numericVal = parseFloat(customAmountInput);
     if (!Number.isFinite(numericVal) || numericVal <= 0) return;
     const volumeMl = displayToMl(numericVal, unit);
-
     const safeDate = customDateInput || toDateKey(now);
-    const d = new Date(`${safeDate}T12:00:00`);
-    if (/^\d{2}:\d{2}$/.test(customTimeInput)) {
-      const [h, m] = customTimeInput.split(':').map(Number);
-      d.setHours(h, m, 0, 0);
+
+    if (modalMode === 'bottle') {
+      const {startISO, endISO} = computeHydrationIntervalTimestamps(
+        safeDate,
+        bottleStartTimeInput,
+        customTimeInput
+      );
+
+      if (safeDate === toDateKey(now)) {
+        const existing = readBottleAnchor(now);
+        const capNum = parseFloat(bottleCapInput);
+        const capMl =
+          Number.isFinite(capNum) && capNum > 0 ? displayToMl(capNum, unit) : existing.capacityMl;
+        const nextEndTime = /^\d{2}:\d{2}$/.test(customTimeInput)
+          ? customTimeInput
+          : formatHHmmFromDate(new Date(endISO));
+        writeBottleAnchor({
+          capacityMl: capMl,
+          startLevel:
+            intervalMeasureMode === 'bottle'
+              ? bottleEndLevel > 0
+                ? bottleEndLevel
+                : 1
+              : existing.startLevel,
+          startTimeHHmm: nextEndTime,
+          startDateKey: safeDate,
+          intervalMeasureMode,
+        });
+      }
+
+      const defaultNote =
+        intervalMeasureMode === 'bottle' ? 'Bottle check-in' : 'Interval sips';
+      const noteText = customNote.trim() || (startISO ? defaultNote : undefined);
+      logDrink(volumeMl, selectedDrinkId, noteText, endISO, startISO);
+      setShowCustomModal(false);
+      return;
     }
 
-    logDrink(volumeMl, selectedDrinkId, customNote.trim() || undefined, d.toISOString());
+    const endDate = new Date(`${safeDate}T12:00:00`);
+    if (/^\d{2}:\d{2}$/.test(customTimeInput)) {
+      const [h, m] = customTimeInput.split(':').map(Number);
+      endDate.setHours(h, m, 0, 0);
+    }
+    logDrink(volumeMl, selectedDrinkId, customNote.trim() || undefined, endDate.toISOString());
     setShowCustomModal(false);
   };
 
@@ -129,9 +326,12 @@ export const WaterView: React.FC<WaterViewProps> = ({onOpenSettings}) => {
     setEditDrinkId(log.drinkTypeId);
     setEditDateKey(log.dateKey);
     const d = new Date(log.timestamp);
-    setEditTimeHHmm(
-      `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
-    );
+    setEditTimeHHmm(formatHHmmFromDate(d));
+    if (log.intervalStartISO) {
+      setEditStartTimeHHmm(formatHHmmFromDate(new Date(log.intervalStartISO)));
+    } else {
+      setEditStartTimeHHmm('');
+    }
   };
 
   const handleSaveEditLog = (e: React.FormEvent) => {
@@ -142,16 +342,22 @@ export const WaterView: React.FC<WaterViewProps> = ({onOpenSettings}) => {
     const volumeMl = displayToMl(val, unit);
 
     const safeDate = editDateKey || editingLog.dateKey;
-    const d = new Date(`${safeDate}T12:00:00`);
-    if (/^\d{2}:\d{2}$/.test(editTimeHHmm)) {
-      const [h, m] = editTimeHHmm.split(':').map(Number);
-      d.setHours(h, m, 0, 0);
-    }
+    const {startISO: nextStartISO, endISO} = /^\d{2}:\d{2}$/.test(editStartTimeHHmm)
+      ? computeHydrationIntervalTimestamps(safeDate, editStartTimeHHmm, editTimeHHmm)
+      : (() => {
+          const d = new Date(`${safeDate}T12:00:00`);
+          if (/^\d{2}:\d{2}$/.test(editTimeHHmm)) {
+            const [h, m] = editTimeHHmm.split(':').map(Number);
+            d.setHours(h, m, 0, 0);
+          }
+          return {startISO: undefined, endISO: d.toISOString()};
+        })();
 
     updateHydrationLog(editingLog.id, {
       volumeMl,
       drinkTypeId: editDrinkId,
-      timestamp: d.toISOString(),
+      timestamp: endISO,
+      intervalStartISO: nextStartISO,
     });
     setEditingLog(null);
   };
@@ -311,7 +517,7 @@ export const WaterView: React.FC<WaterViewProps> = ({onOpenSettings}) => {
 
           {/* Quick Sip Cup Grid */}
           <section className="rounded-[24px] bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-5 sm:p-6 shadow-sm">
-            <div className="flex items-center justify-between mb-4">
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
               <div>
                 <h3 className="text-base font-bold text-slate-900 dark:text-white">
                   Quick Sip Cups
@@ -320,12 +526,22 @@ export const WaterView: React.FC<WaterViewProps> = ({onOpenSettings}) => {
                   Tap any cup to log{defaultCup ? ` · Default: ${defaultCup.label}` : ''}
                 </p>
               </div>
-              <button
-                onClick={() => onOpenSettings('drinks')}
-                className="px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 min-h-[38px]"
-              >
-                Edit Cups
-              </button>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => openCustomModal(false, 'bottle')}
+                  className="px-3 py-2 rounded-xl border border-sky-200 dark:border-sky-800 bg-sky-50/70 dark:bg-sky-950/40 text-xs font-semibold text-sky-700 dark:text-sky-300 hover:bg-sky-100/70 dark:hover:bg-sky-900/50 min-h-[40px] whitespace-nowrap"
+                >
+                  Bottle / Interval
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onOpenSettings('drinks')}
+                  className="px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 min-h-[40px] whitespace-nowrap"
+                >
+                  Edit Cups
+                </button>
+              </div>
             </div>
 
             <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 sm:gap-3">
@@ -471,8 +687,12 @@ export const WaterView: React.FC<WaterViewProps> = ({onOpenSettings}) => {
                             {log.note ? ` · ${log.note}` : ''}
                           </div>
                           <div className="text-xs text-slate-500 dark:text-slate-400 flex items-center gap-1.5 font-mono-tabular">
-                            <Clock className="w-3 h-3" />
-                            <span>{formatTimeShort(log.timestamp)}</span>
+                            <Clock className="w-3 h-3 shrink-0" />
+                            <span>
+                              {log.intervalStartISO
+                                ? `${formatTimeShort(log.intervalStartISO)} – ${formatTimeShort(log.timestamp)}`
+                                : formatTimeShort(log.timestamp)}
+                            </span>
                           </div>
                         </div>
                       </button>
@@ -519,148 +739,555 @@ export const WaterView: React.FC<WaterViewProps> = ({onOpenSettings}) => {
               animate={{y: 0, opacity: 1, scale: 1}}
               exit={{y: 24, opacity: 0}}
               transition={{duration: 0.22, ease: [0.16, 1, 0.3, 1]}}
-              className="w-full sm:max-w-md rounded-t-3xl sm:rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 shadow-2xl max-h-[90vh] overflow-y-auto"
+              className={`w-full ${modalMode === 'bottle' ? 'sm:max-w-lg' : 'sm:max-w-md'} rounded-t-3xl sm:rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xl max-h-[90vh] flex flex-col overflow-hidden`}
             >
-              <div className="flex items-center justify-between pb-4 border-b border-slate-100 dark:border-slate-800">
-                <h3 className="text-lg font-bold text-slate-900 dark:text-white">
-                  Log Custom Drink
-                </h3>
-                <button
-                  onClick={() => setShowCustomModal(false)}
-                  aria-label="Close modal"
-                  className="p-2 rounded-xl text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
-                >
-                  <X className="w-5 h-5" />
-                </button>
+              <div className="shrink-0 px-5 pt-4 pb-3 border-b border-slate-100 dark:border-slate-800 space-y-2.5 bg-white dark:bg-slate-900">
+                <div className="flex items-center justify-between">
+                  <h3 className="text-lg font-bold text-slate-900 dark:text-white">
+                    {modalMode === 'bottle' ? 'Interval Drink Log' : 'Log Custom Drink'}
+                  </h3>
+                  <button
+                    onClick={() => setShowCustomModal(false)}
+                    aria-label="Close modal"
+                    className="p-2 rounded-xl text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 min-h-[40px] min-w-[40px] flex items-center justify-center"
+                  >
+                    <X className="w-5 h-5" />
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-2 gap-1 rounded-2xl bg-slate-100 dark:bg-slate-800/80 p-1">
+                  <button
+                    type="button"
+                    onClick={() => switchModalMode('single')}
+                    className={`py-2 px-3 rounded-xl text-xs font-semibold transition min-h-[38px] ${
+                      modalMode === 'single'
+                        ? 'bg-white dark:bg-slate-900 text-sky-600 dark:text-sky-400 shadow-xs'
+                        : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                    }`}
+                  >
+                    Single Drink
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => switchModalMode('bottle')}
+                    className={`py-2 px-3 rounded-xl text-xs font-semibold transition min-h-[38px] ${
+                      modalMode === 'bottle'
+                        ? 'bg-white dark:bg-slate-900 text-sky-600 dark:text-sky-400 shadow-xs'
+                        : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                    }`}
+                  >
+                    Time Interval
+                  </button>
+                </div>
               </div>
 
-              <form onSubmit={handleCustomSubmit} className="mt-4 space-y-4">
-                <div>
-                  <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-2">
-                    Drink Type
-                  </label>
-                  <div className="grid grid-cols-3 gap-2">
-                    {activeDrinks.map((d) => {
-                      const selected = d.id === selectedDrinkId;
-                      return (
-                        <button
-                          type="button"
-                          key={d.id}
-                          onClick={() => {
-                            setSelectedDrinkId(d.id);
-                            setCustomAmountInput(mlToDisplay(d.defaultVolumeMl, unit, false));
-                          }}
-                          className={`p-3 rounded-xl border text-left transition flex flex-col gap-1.5 min-h-[60px] ${
-                            selected
-                              ? 'border-sky-600 bg-sky-50/70 dark:bg-sky-950/50'
-                              : 'border-slate-200 dark:border-slate-800 hover:border-slate-300'
-                          }`}
-                        >
-                          <DrinkIcon iconKey={d.iconKey} color={d.colorHex} className="w-4 h-4" />
-                          <span className="text-xs font-semibold text-slate-900 dark:text-white truncate">
-                            {d.name}
-                          </span>
-                        </button>
-                      );
-                    })}
+              <form onSubmit={handleCustomSubmit} className="flex-1 flex flex-col min-h-0">
+                <div className="flex-1 overflow-y-auto px-5 py-4 space-y-3.5">
+                  {modalMode === 'bottle' && (
+                    <div className="space-y-2.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-medium text-slate-600 dark:text-slate-300">
+                          How to enter intake
+                        </span>
+                        <div className="inline-grid grid-cols-2 gap-1 rounded-xl bg-slate-100 dark:bg-slate-800 p-0.5">
+                          <button
+                            type="button"
+                            onClick={() => switchIntervalMeasureMode('direct')}
+                            className={`px-3 py-1.5 rounded-lg text-[11px] font-semibold transition min-h-[32px] whitespace-nowrap ${
+                              intervalMeasureMode === 'direct'
+                                ? 'bg-white dark:bg-slate-900 text-sky-600 dark:text-sky-400 shadow-xs'
+                                : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                            }`}
+                          >
+                            Exact {unit}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => switchIntervalMeasureMode('bottle')}
+                            className={`px-3 py-1.5 rounded-lg text-[11px] font-semibold transition min-h-[32px] whitespace-nowrap ${
+                              intervalMeasureMode === 'bottle'
+                                ? 'bg-white dark:bg-slate-900 text-sky-600 dark:text-sky-400 shadow-xs'
+                                : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                            }`}
+                          >
+                            Bottle Level
+                          </button>
+                        </div>
+                      </div>
+
+                      {intervalMeasureMode === 'direct' ? (
+                        <div className="rounded-2xl bg-sky-50/60 dark:bg-sky-950/30 border border-sky-200/70 dark:border-sky-900/60 p-3 space-y-2.5">
+                          <div className="flex items-center justify-between gap-3">
+                            <label
+                              htmlFor="interval-direct-amount"
+                              className="text-xs font-medium text-slate-700 dark:text-slate-200"
+                            >
+                              Amount drank ({unit})
+                            </label>
+                            <input
+                              id="interval-direct-amount"
+                              type="number"
+                              step="any"
+                              inputMode="decimal"
+                              min="1"
+                              value={customAmountInput}
+                              onChange={(e) => setCustomAmountInput(e.target.value)}
+                              className="w-28 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-base font-mono-tabular font-bold text-right text-slate-900 dark:text-white min-h-[42px]"
+                              required
+                            />
+                          </div>
+                          <div className="grid grid-cols-5 gap-1.5">
+                            {DIRECT_INTERVAL_PRESETS_ML.map((presetMl) => {
+                              const disp = mlToDisplay(presetMl, unit, false);
+                              const activePreset =
+                                Math.abs((parseFloat(customAmountInput) || 0) - parseFloat(disp)) < 0.6;
+                              return (
+                                <button
+                                  type="button"
+                                  key={presetMl}
+                                  onClick={() => setCustomAmountInput(disp)}
+                                  className={`py-1.5 px-1 rounded-xl border text-[11px] font-mono-tabular font-semibold min-h-[36px] ${
+                                    activePreset
+                                      ? 'border-sky-600 bg-white dark:bg-slate-900 text-sky-700 dark:text-sky-300'
+                                      : 'border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 bg-white/70 dark:bg-slate-900/50'
+                                  }`}
+                                >
+                                  {disp}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      ) : (
+                        <div className="rounded-2xl bg-sky-50/60 dark:bg-sky-950/30 border border-sky-200/70 dark:border-sky-900/60 p-3 space-y-2.5">
+                          <div>
+                            <div className="flex items-center justify-between gap-2 mb-1.5">
+                              <label className="text-xs font-medium text-slate-700 dark:text-slate-200">
+                                Bottle Capacity ({unit})
+                              </label>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const capNum = parseFloat(bottleCapInput);
+                                  const capMl =
+                                    Number.isFinite(capNum) && capNum > 0
+                                      ? displayToMl(capNum, unit)
+                                      : 1000;
+                                  const nowStr = formatHHmmFromDate(now);
+                                  setBottleStartLevel(1);
+                                  setBottleEndLevel(0.5);
+                                  setBottleStartTimeInput(nowStr);
+                                  setCustomTimeInput(nowStr);
+                                  writeBottleAnchor({
+                                    capacityMl: capMl,
+                                    startLevel: 1,
+                                    startTimeHHmm: nowStr,
+                                    startDateKey: toDateKey(now),
+                                    intervalMeasureMode: 'bottle',
+                                  });
+                                  applyBottleEstimate(capMl, 1, 0.5);
+                                }}
+                                className="text-[11px] font-semibold text-sky-600 dark:text-sky-400 hover:underline"
+                              >
+                                Reset full now
+                              </button>
+                            </div>
+                            <div className="grid grid-cols-5 gap-1.5">
+                              {[500, 750, 1000, 1500].map((capMl) => {
+                                const disp = mlToDisplay(capMl, unit, false);
+                                const activeCap =
+                                  Math.abs((parseFloat(bottleCapInput) || 0) - parseFloat(disp)) < 0.6;
+                                return (
+                                  <button
+                                    type="button"
+                                    key={capMl}
+                                    onClick={() => {
+                                      setBottleCapInput(disp);
+                                      applyBottleEstimate(capMl, bottleStartLevel, bottleEndLevel);
+                                    }}
+                                    className={`py-1.5 px-1 rounded-xl border text-[11px] font-mono-tabular font-semibold min-h-[36px] ${
+                                      activeCap
+                                        ? 'border-sky-600 bg-white dark:bg-slate-900 text-sky-700 dark:text-sky-300'
+                                        : 'border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 bg-white/60 dark:bg-slate-900/50'
+                                    }`}
+                                  >
+                                    {disp}
+                                  </button>
+                                );
+                              })}
+                              <input
+                                type="number"
+                                min="1"
+                                step="any"
+                                aria-label={`Bottle capacity in ${unit}`}
+                                value={bottleCapInput}
+                                onChange={(e) => {
+                                  setBottleCapInput(e.target.value);
+                                  const v = parseFloat(e.target.value);
+                                  if (Number.isFinite(v) && v > 0) {
+                                    applyBottleEstimate(
+                                      displayToMl(v, unit),
+                                      bottleStartLevel,
+                                      bottleEndLevel
+                                    );
+                                  }
+                                }}
+                                className="rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-2 py-1.5 text-xs font-mono-tabular text-center text-slate-900 dark:text-white min-h-[36px]"
+                              />
+                            </div>
+                          </div>
+
+                          <div className="flex items-center gap-3">
+                            {/* Compact Visual Unlabeled Bottle Indicator */}
+                            <div
+                              aria-hidden="true"
+                              className="w-11 h-22 rounded-2xl border-2 border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 relative overflow-hidden shrink-0"
+                            >
+                              <div
+                                className="absolute inset-x-0 bottom-0 bg-sky-200/70 dark:bg-sky-800/40 transition-all duration-200"
+                                style={{height: `${Math.round(bottleStartLevel * 100)}%`}}
+                              />
+                              <div
+                                className="absolute inset-x-0 bottom-0 bg-sky-500/85 dark:bg-sky-500/75 transition-all duration-200"
+                                style={{height: `${Math.round(bottleEndLevel * 100)}%`}}
+                              />
+                              <div
+                                className="absolute inset-x-0 border-t-2 border-dashed border-sky-900/50 dark:border-white/70"
+                                style={{bottom: `${Math.round(bottleStartLevel * 100)}%`}}
+                              />
+                            </div>
+
+                            <div className="flex-1 space-y-2">
+                              <div>
+                                <span className="block text-[11px] font-medium text-slate-600 dark:text-slate-300 mb-1">
+                                  Started at
+                                </span>
+                                <div className="grid grid-cols-4 gap-1.5">
+                                  {START_LEVELS.map((lvl) => (
+                                    <button
+                                      type="button"
+                                      key={lvl.label}
+                                      onClick={() => {
+                                        const nextEnd =
+                                          bottleEndLevel >= lvl.value
+                                            ? Math.max(0, lvl.value - 0.25)
+                                            : bottleEndLevel;
+                                        setBottleStartLevel(lvl.value);
+                                        setBottleEndLevel(nextEnd);
+                                        const v = parseFloat(bottleCapInput);
+                                        const capMl =
+                                          Number.isFinite(v) && v > 0 ? displayToMl(v, unit) : 1000;
+                                        applyBottleEstimate(capMl, lvl.value, nextEnd);
+                                      }}
+                                      className={`py-1.5 rounded-lg border text-[11px] font-semibold min-h-[34px] ${
+                                        bottleStartLevel === lvl.value
+                                          ? 'border-sky-600 bg-white dark:bg-slate-900 text-sky-700 dark:text-sky-300'
+                                          : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 bg-white/60 dark:bg-slate-900/50'
+                                      }`}
+                                    >
+                                      {lvl.label}
+                                    </button>
+                                  ))}
+                                </div>
+                              </div>
+
+                              <div>
+                                <span className="block text-[11px] font-medium text-slate-600 dark:text-slate-300 mb-1">
+                                  Reached level
+                                </span>
+                                <div className="grid grid-cols-4 gap-1.5">
+                                  {END_LEVELS.map((lvl) => {
+                                    const disabled = lvl.value >= bottleStartLevel;
+                                    return (
+                                      <button
+                                        type="button"
+                                        key={lvl.label}
+                                        disabled={disabled}
+                                        onClick={() => {
+                                          setBottleEndLevel(lvl.value);
+                                          const v = parseFloat(bottleCapInput);
+                                          const capMl =
+                                            Number.isFinite(v) && v > 0 ? displayToMl(v, unit) : 1000;
+                                          applyBottleEstimate(capMl, bottleStartLevel, lvl.value);
+                                        }}
+                                        className={`py-1.5 rounded-lg border text-[11px] font-semibold min-h-[34px] ${
+                                          disabled
+                                            ? 'border-slate-200/50 dark:border-slate-800 text-slate-300 dark:text-slate-600 cursor-not-allowed'
+                                            : bottleEndLevel === lvl.value
+                                              ? 'border-sky-600 bg-sky-600 text-white'
+                                              : 'border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 bg-white/60 dark:bg-slate-900/50'
+                                        }`}
+                                      >
+                                        {lvl.label}
+                                      </button>
+                                    );
+                                  })}
+                                </div>
+                              </div>
+                            </div>
+                          </div>
+
+                          <div className="flex items-center justify-between gap-3 pt-1 border-t border-sky-200/60 dark:border-sky-900/60">
+                            <label
+                              htmlFor="bottle-estimated-amount"
+                              className="text-xs font-medium text-slate-700 dark:text-slate-200"
+                            >
+                              Estimated drank ({unit})
+                            </label>
+                            <input
+                              id="bottle-estimated-amount"
+                              type="number"
+                              step="any"
+                              inputMode="decimal"
+                              min="1"
+                              value={customAmountInput}
+                              onChange={(e) => setCustomAmountInput(e.target.value)}
+                              className="w-28 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-1.5 text-sm font-mono-tabular font-bold text-right text-slate-900 dark:text-white min-h-[38px]"
+                              required
+                            />
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  <div>
+                    <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1.5">
+                      Drink Type
+                    </label>
+                    <div className={`grid gap-1.5 ${modalMode === 'bottle' ? 'grid-cols-4' : 'grid-cols-3 gap-2'}`}>
+                      {activeDrinks.map((d) => {
+                        const selected = d.id === selectedDrinkId;
+                        return (
+                          <button
+                            type="button"
+                            key={d.id}
+                            onClick={() => {
+                              setSelectedDrinkId(d.id);
+                              if (modalMode === 'single') {
+                                setCustomAmountInput(mlToDisplay(d.defaultVolumeMl, unit, false));
+                              }
+                            }}
+                            className={`rounded-xl border text-left transition flex ${
+                              modalMode === 'bottle'
+                                ? 'px-2 py-2 items-center gap-1.5 min-h-[40px]'
+                                : 'p-3 flex-col gap-1.5 min-h-[60px]'
+                            } ${
+                              selected
+                                ? 'border-sky-600 bg-sky-50/70 dark:bg-sky-950/50'
+                                : 'border-slate-200 dark:border-slate-800 hover:border-slate-300'
+                            }`}
+                          >
+                            <DrinkIcon iconKey={d.iconKey} color={d.colorHex} className="w-3.5 h-3.5 shrink-0" />
+                            <span className="text-[11px] sm:text-xs font-semibold text-slate-900 dark:text-white truncate">
+                              {d.name}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCustomDateInput(toDateKey(now));
+                        setCustomTimeInput(formatHHmmFromDate(now));
+                      }}
+                      className={`py-2 rounded-xl border text-xs font-semibold transition min-h-[38px] ${
+                        customDateInput === toDateKey(now)
+                          ? 'border-sky-600 bg-sky-50/70 dark:bg-sky-950/50 text-sky-700 dark:text-sky-300'
+                          : 'border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300'
+                      }`}
+                    >
+                      Today
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCustomDateInput(toDateKey(addDays(now, -1)));
+                        setCustomTimeInput('14:00');
+                        if (modalMode === 'bottle') {
+                          setBottleStartTimeInput('10:00');
+                        }
+                      }}
+                      className={`py-2 rounded-xl border text-xs font-semibold transition min-h-[38px] ${
+                        customDateInput === toDateKey(addDays(now, -1))
+                          ? 'border-sky-600 bg-sky-50/70 dark:bg-sky-950/50 text-sky-700 dark:text-sky-300'
+                          : 'border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300'
+                      }`}
+                    >
+                      Yesterday (Forgot Day)
+                    </button>
+                  </div>
+
+                  {modalMode === 'bottle' ? (
+                    <div className="space-y-2.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-xs font-medium text-slate-600 dark:text-slate-300">
+                          Quick span
+                        </span>
+                        <div className="flex flex-wrap gap-1.5">
+                          {[
+                            {label: '1h', min: 60},
+                            {label: '2h', min: 120},
+                            {label: '3h', min: 180},
+                          ].map((span) => (
+                            <button
+                              type="button"
+                              key={span.label}
+                              onClick={() => {
+                                const base = new Date(`${customDateInput || toDateKey(now)}T12:00:00`);
+                                if (/^\d{2}:\d{2}$/.test(customTimeInput)) {
+                                  const [eh, em] = customTimeInput.split(':').map(Number);
+                                  base.setHours(eh, em, 0, 0);
+                                }
+                                const st = new Date(base.getTime() - span.min * 60_000);
+                                setBottleStartTimeInput(formatHHmmFromDate(st));
+                              }}
+                              className="px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 text-[11px] font-mono-tabular font-semibold text-slate-600 dark:text-slate-300 hover:border-sky-500"
+                            >
+                              Last {span.label}
+                            </button>
+                          ))}
+                          <button
+                            type="button"
+                            onClick={() => setBottleStartTimeInput(snapshot.profile.wakeTime)}
+                            className="px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 text-[11px] font-semibold text-slate-600 dark:text-slate-300 hover:border-sky-500"
+                          >
+                            Since Wake
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                        <div>
+                          <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1">
+                            From
+                          </label>
+                          <input
+                            type="time"
+                            aria-label="Interval start time"
+                            value={bottleStartTimeInput}
+                            onChange={(e) => setBottleStartTimeInput(e.target.value)}
+                            className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm font-mono-tabular text-slate-900 dark:text-white min-h-[42px]"
+                            required
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1">
+                            To
+                          </label>
+                          <input
+                            type="time"
+                            aria-label="Interval end time"
+                            value={customTimeInput}
+                            onChange={(e) => setCustomTimeInput(e.target.value)}
+                            className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm font-mono-tabular text-slate-900 dark:text-white min-h-[42px]"
+                            required
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1">
+                            Date
+                          </label>
+                          <input
+                            type="date"
+                            max={toDateKey(now)}
+                            value={customDateInput}
+                            onChange={(e) => setCustomDateInput(e.target.value)}
+                            className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm font-mono-tabular text-slate-900 dark:text-white min-h-[42px]"
+                            required
+                          />
+                        </div>
+                      </div>
+
+                      {bottleSpanLabel ? (
+                        <p className="text-[11px] font-mono-tabular text-sky-700 dark:text-sky-300">
+                          Spread across {bottleSpanLabel} — won&apos;t trigger chugging alert.
+                        </p>
+                      ) : (
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                          Set different From and To times to spread sips over an interval.
+                        </p>
+                      )}
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                      <div>
+                        <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1.5">
+                          Amount ({unit})
+                        </label>
+                        <input
+                          type="number"
+                          step="any"
+                          inputMode="decimal"
+                          min="1"
+                          value={customAmountInput}
+                          onChange={(e) => setCustomAmountInput(e.target.value)}
+                          className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2.5 text-sm font-mono-tabular text-slate-900 dark:text-white"
+                          required
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1.5">
+                          Date
+                        </label>
+                        <input
+                          type="date"
+                          max={toDateKey(now)}
+                          value={customDateInput}
+                          onChange={(e) => setCustomDateInput(e.target.value)}
+                          className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2.5 text-sm font-mono-tabular text-slate-900 dark:text-white"
+                          required
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1.5">
+                          Time
+                        </label>
+                        <input
+                          type="time"
+                          value={customTimeInput}
+                          onChange={(e) => setCustomTimeInput(e.target.value)}
+                          className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2.5 text-sm font-mono-tabular text-slate-900 dark:text-white"
+                        />
+                      </div>
+                    </div>
+                  )}
+
+                  <div>
+                    <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1">
+                      Note (optional)
+                    </label>
+                    <input
+                      type="text"
+                      maxLength={50}
+                      placeholder={
+                        modalMode === 'bottle'
+                          ? intervalMeasureMode === 'bottle'
+                            ? 'e.g., Gym bottle, Desk bottle'
+                            : 'e.g., Afternoon desk water'
+                          : 'e.g., Morning glass, Post-workout'
+                      }
+                      value={customNote}
+                      onChange={(e) => setCustomNote(e.target.value)}
+                      className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm text-slate-900 dark:text-white"
+                    />
                   </div>
                 </div>
 
-                <div className="grid grid-cols-2 gap-2">
+                <div className="shrink-0 px-5 py-3.5 border-t border-slate-100 dark:border-slate-800 bg-white dark:bg-slate-900">
                   <button
-                    type="button"
-                    onClick={() => {
-                      setCustomDateInput(toDateKey(now));
-                      setCustomTimeInput(
-                        `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`
-                      );
-                    }}
-                    className={`py-2 rounded-xl border text-xs font-semibold transition ${
-                      customDateInput === toDateKey(now)
-                        ? 'border-sky-600 bg-sky-50/70 dark:bg-sky-950/50 text-sky-700 dark:text-sky-300'
-                        : 'border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300'
-                    }`}
+                    type="submit"
+                    className="w-full rounded-xl bg-sky-600 text-white py-3 text-sm font-semibold hover:bg-sky-700 transition min-h-[48px]"
                   >
-                    Today
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setCustomDateInput(toDateKey(addDays(now, -1)));
-                      setCustomTimeInput('14:00');
-                    }}
-                    className={`py-2 rounded-xl border text-xs font-semibold transition ${
-                      customDateInput === toDateKey(addDays(now, -1))
-                        ? 'border-sky-600 bg-sky-50/70 dark:bg-sky-950/50 text-sky-700 dark:text-sky-300'
-                        : 'border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300'
-                    }`}
-                  >
-                    Yesterday (Forgot Day)
+                    {modalMode === 'bottle'
+                      ? `Log ${customAmountInput || '0'} ${unit} Interval`
+                      : 'Add Drink'}
                   </button>
                 </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                  <div>
-                    <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1.5">
-                      Amount ({unit})
-                    </label>
-                    <input
-                      type="number"
-                      step="any"
-                      inputMode="decimal"
-                      min="1"
-                      value={customAmountInput}
-                      onChange={(e) => setCustomAmountInput(e.target.value)}
-                      className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2.5 text-sm font-mono-tabular text-slate-900 dark:text-white"
-                      required
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1.5">
-                      Date
-                    </label>
-                    <input
-                      type="date"
-                      max={toDateKey(now)}
-                      value={customDateInput}
-                      onChange={(e) => setCustomDateInput(e.target.value)}
-                      className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2.5 text-sm font-mono-tabular text-slate-900 dark:text-white"
-                      required
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1.5">
-                      Time
-                    </label>
-                    <input
-                      type="time"
-                      value={customTimeInput}
-                      onChange={(e) => setCustomTimeInput(e.target.value)}
-                      className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2.5 text-sm font-mono-tabular text-slate-900 dark:text-white"
-                    />
-                  </div>
-                </div>
-
-                <div>
-                  <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1.5">
-                    Note (optional)
-                  </label>
-                  <input
-                    type="text"
-                    maxLength={50}
-                    placeholder="e.g., Morning glass, Post-workout"
-                    value={customNote}
-                    onChange={(e) => setCustomNote(e.target.value)}
-                    className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2.5 text-sm text-slate-900 dark:text-white"
-                  />
-                </div>
-
-                <button
-                  type="submit"
-                  className="w-full rounded-xl bg-sky-600 text-white py-3 text-sm font-semibold hover:bg-sky-700 transition min-h-[48px]"
-                >
-                  Add Drink
-                </button>
               </form>
             </motion.div>
           </motion.div>
@@ -713,7 +1340,7 @@ export const WaterView: React.FC<WaterViewProps> = ({onOpenSettings}) => {
                   </select>
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
                     <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1.5">
                       Volume ({unit})
@@ -744,7 +1371,18 @@ export const WaterView: React.FC<WaterViewProps> = ({onOpenSettings}) => {
                   </div>
                   <div>
                     <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1.5">
-                      Time
+                      Interval From (optional)
+                    </label>
+                    <input
+                      type="time"
+                      value={editStartTimeHHmm}
+                      onChange={(e) => setEditStartTimeHHmm(e.target.value)}
+                      className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2.5 text-sm font-mono-tabular text-slate-900 dark:text-white"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1.5">
+                      {editStartTimeHHmm ? 'Interval To' : 'Time'}
                     </label>
                     <input
                       type="time"

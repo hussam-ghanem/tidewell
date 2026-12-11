@@ -4,11 +4,13 @@ import {
   buildOvertimeSeriesRange,
   computeBedtimeCutoffStatus,
   computeHydrationDayRhythm,
+  computeHydrationIntervalTimestamps,
   computeHydrationPace,
   computeSleepCycleRecommendations,
   computeSleepInterval,
   evaluateSleepHealth,
   isDaytimeNap,
+  isWeekendOffDay,
   learnSleepSchedule,
   summarizeSleepByDay,
 } from './wellnessEngine';
@@ -83,9 +85,9 @@ test('isDaytimeNap distinguishes midday/afternoon day sleeps from short overnigh
 });
 
 test('multi-session day sums nap and night sleep without skewing learned bedtime or shortfall', () => {
-  const night1 = computeSleepInterval('23:30', '07:00', '2026-11-29'); // 450m
-  const night2 = computeSleepInterval('23:30', '07:00', '2026-11-30'); // 450m
-  const nap2 = computeSleepInterval('12:00', '13:00', '2026-11-30'); // 60m
+  const night1 = computeSleepInterval('23:30', '07:00', '2026-11-30'); // Mon 450m
+  const night2 = computeSleepInterval('23:30', '07:00', '2026-12-01'); // Tue 450m
+  const nap2 = computeSleepInterval('12:00', '13:00', '2026-12-01'); // Tue 60m nap
 
   const sessions: SleepSession[] = [
     {id: 's1', ...night1, quality: 'rested', updatedAt: night1.wakeTimeISO},
@@ -95,7 +97,7 @@ test('multi-session day sums nap and night sleep without skewing learned bedtime
 
   const summaries = summarizeSleepByDay(sessions);
   assert.equal(summaries.length, 2);
-  assert.equal(summaries[0].dateKey, '2026-11-30');
+  assert.equal(summaries[0].dateKey, '2026-12-01');
   assert.equal(summaries[0].totalDurationMin, 510);
   assert.equal(summaries[0].napCount, 1);
 
@@ -111,8 +113,8 @@ test('multi-session day sums nap and night sleep without skewing learned bedtime
   assert.equal(evaluation.verdict, 'on-track');
 
   const series = buildOvertimeSeriesRange(
-    '2026-11-29',
     '2026-11-30',
+    '2026-12-01',
     [],
     sessions,
     [],
@@ -446,6 +448,268 @@ test('computeHydrationDayRhythm breaks down morning, daytime, and evening intake
   assert.equal(rhythm.rhythmStatus, 'well-paced');
 });
 
+test('changing sleep goal today leaves previous logged nights unaffected while updating tonight guidance', () => {
+  // User logged two nights under original goal: 7.5h (450m) & 07:00 AM wake
+  const n1 = computeSleepInterval('23:30', '07:00', '2026-12-01');
+  const n2 = computeSleepInterval('23:30', '07:00', '2026-12-02');
+  const sessions: SleepSession[] = [
+    {
+      id: 's1',
+      ...n1,
+      quality: 'rested',
+      goalDurationMinAtLog: 450,
+      goalWakeTimeAtLog: '07:00',
+      updatedAt: n1.wakeTimeISO,
+    },
+    {
+      id: 's2',
+      ...n2,
+      quality: 'rested',
+      goalDurationMinAtLog: 450,
+      goalWakeTimeAtLog: '07:00',
+      updatedAt: n2.wakeTimeISO,
+    },
+  ];
 
+  // Today user raises goal to 9h (540m) and moves wake target earlier to 06:00 AM
+  const updatedProfile: UserProfile = {
+    ...baseProfile,
+    wakeTime: '06:00',
+    sleepGoalHours: 9,
+  };
+
+  const evalAfterGoalChange = evaluateSleepHealth(sessions, updatedProfile);
+  assert.equal(evalAfterGoalChange.lastNightShortfallMin, 0);
+  assert.equal(evalAfterGoalChange.avgSleepDebtMin, 0);
+  assert.equal(evalAfterGoalChange.wakeAlignmentStatus, 'on-target');
+  assert.equal(evalAfterGoalChange.targetHitRatePct, 100);
+  assert.equal(evalAfterGoalChange.verdict, 'on-track');
+
+  // Historical chart point retains the 450m goal active when those sessions were logged
+  const series = buildOvertimeSeriesRange(
+    '2026-12-01',
+    '2026-12-03',
+    [],
+    sessions,
+    [],
+    updatedProfile,
+    null
+  );
+  assert.equal(series[0].sleepGoalMin, 450);
+  assert.equal(series[1].sleepGoalMin, 450);
+  assert.equal(series[2].sleepGoalMin, 540);
+
+  // Cycle recommendations & tonight cutoff reflect the new 9h / 06:00 wake target
+  const cycles = computeSleepCycleRecommendations(
+    updatedProfile.wakeTime,
+    0,
+    undefined,
+    updatedProfile.sleepGoalHours
+  );
+  const recCycle = cycles.find((c) => c.recommended);
+  assert.equal(recCycle?.cycles, 6);
+  assert.equal(recCycle?.durationHours, 9);
+  assert.equal(recCycle?.bedTimeHHmm, '20:46');
+});
+
+test('bottle interval hydration logs avoid false chug warnings and split evenly across day rhythm windows', () => {
+  // 900 ml sipped randomly across 2.5 hours (09:00 -> 11:30), checked at 11:32
+  const intervalStart = new Date(2026, 11, 3, 9, 0, 0).toISOString();
+  const intervalEnd = new Date(2026, 11, 3, 11, 30, 0).toISOString();
+  const nowCheck = new Date(2026, 11, 3, 11, 32, 0);
+
+  const bottleIntervalLog: HydrationLog = {
+    id: 'b-interval',
+    dateKey: '2026-12-03',
+    timestamp: intervalEnd,
+    intervalStartISO: intervalStart,
+    drinkTypeId: 'water',
+    volumeMl: 900,
+    note: 'Bottle check-in',
+    updatedAt: intervalEnd,
+  };
+
+  const paceInterval = computeHydrationPace(
+    baseProfile,
+    [],
+    [bottleIntervalLog],
+    2500,
+    900,
+    nowCheck,
+    false
+  );
+  assert.equal(paceInterval.absorptionWarning, false);
+  // Only ~28m of the 150m span overlaps [11:02, 11:32], so recent30MinMl is ~168 ml
+  assert.ok(paceInterval.recent30MinMl >= 150 && paceInterval.recent30MinMl <= 200);
+
+  // Instant 900 ml point drink at 11:30 still triggers chug guardrail
+  const pointLog: HydrationLog = {
+    id: 'p-instant',
+    dateKey: '2026-12-03',
+    timestamp: intervalEnd,
+    drinkTypeId: 'water',
+    volumeMl: 900,
+    updatedAt: intervalEnd,
+  };
+  const paceInstant = computeHydrationPace(
+    baseProfile,
+    [],
+    [pointLog],
+    2500,
+    900,
+    nowCheck,
+    false
+  );
+  assert.equal(paceInstant.absorptionWarning, true);
+  assert.equal(paceInstant.recent30MinMl, 900);
+
+  // Interval crossing noon (10:00 -> 14:00, 800 ml) splits 400 ml morning + 400 ml midday
+  const crossNoonLog: HydrationLog = {
+    id: 'b-cross-noon',
+    dateKey: '2026-12-03',
+    timestamp: new Date(2026, 11, 3, 14, 0, 0).toISOString(),
+    intervalStartISO: new Date(2026, 11, 3, 10, 0, 0).toISOString(),
+    drinkTypeId: 'water',
+    volumeMl: 800,
+    updatedAt: '',
+  };
+  const splitRhythm = computeHydrationDayRhythm([crossNoonLog], 2000, '22:00');
+  assert.equal(splitRhythm.morningMl, 400);
+  assert.equal(splitRhythm.daytimeMl, 400);
+  assert.equal(splitRhythm.eveningMl, 0);
+});
+
+test('computeHydrationIntervalTimestamps handles same-day, cross-midnight, and same-minute intervals without 24h wrap', () => {
+  const sameDay = computeHydrationIntervalTimestamps('2026-12-10', '09:00', '11:30');
+  assert.equal(sameDay.durationMin, 150);
+  assert.ok(sameDay.startISO);
+  assert.ok(new Date(sameDay.startISO).getTime() < new Date(sameDay.endISO).getTime());
+
+  const crossMidnight = computeHydrationIntervalTimestamps('2026-12-10', '22:30', '01:00');
+  assert.equal(crossMidnight.durationMin, 150);
+  assert.ok(crossMidnight.startISO);
+  const startLocal = new Date(crossMidnight.startISO);
+  const endLocal = new Date(crossMidnight.endISO);
+  assert.equal(startLocal.getDate(), 9);
+  assert.equal(startLocal.getHours(), 22);
+  assert.equal(endLocal.getDate(), 10);
+  assert.equal(endLocal.getHours(), 1);
+
+  const sameMinute = computeHydrationIntervalTimestamps('2026-12-10', '14:00', '14:00');
+  assert.equal(sameMinute.startISO, undefined);
+  assert.equal(sameMinute.durationMin, 0);
+});
+
+test('isWeekendOffDay defaults to Friday through Sunday and honors user customization', () => {
+  assert.equal(isWeekendOffDay('2026-12-10', baseProfile), false); // Thursday
+  assert.equal(isWeekendOffDay('2026-12-11', baseProfile), true);  // Friday
+  assert.equal(isWeekendOffDay('2026-12-12', baseProfile), true);  // Saturday
+  assert.equal(isWeekendOffDay('2026-12-13', baseProfile), true);  // Sunday
+  assert.equal(isWeekendOffDay('2026-12-14', baseProfile), false); // Monday
+
+  const disabledProfile: UserProfile = {...baseProfile, weekendRelaxedEnabled: false};
+  assert.equal(isWeekendOffDay('2026-12-11', disabledProfile), false);
+
+  const satSunOnly: UserProfile = {...baseProfile, weekendDays: [6, 0]};
+  assert.equal(isWeekendOffDay('2026-12-11', satSunOnly), false);
+  assert.equal(isWeekendOffDay('2026-12-12', satSunOnly), true);
+});
+
+test('waking late, sleeping extra, or missing goal on Fri–Sun carries zero penalty while weekdays remain strict', () => {
+  // Mon–Thu steady work schedule (23:15 -> 07:00 = 7h45m)
+  const mon = computeSleepInterval('23:15', '07:00', '2026-12-07');
+  const tue = computeSleepInterval('23:15', '07:00', '2026-12-08');
+  const wed = computeSleepInterval('23:15', '07:00', '2026-12-09');
+  const thu = computeSleepInterval('23:15', '07:00', '2026-12-10');
+  // Friday: stayed up till 01:30 AM, slept 9h (woke 10:30 AM — +3.5h late & extra sleep)
+  const fri = computeSleepInterval('01:30', '10:30', '2026-12-11');
+  // Saturday: stayed up till 02:00 AM, slept 6h (woke 08:00 AM — missed 7.5h goal & +1h late)
+  const sat = computeSleepInterval('02:00', '08:00', '2026-12-12');
+
+  const weekWithWeekendLogs: SleepSession[] = [
+    {id: 'mon', ...mon, quality: 'rested', updatedAt: mon.wakeTimeISO},
+    {id: 'tue', ...tue, quality: 'rested', updatedAt: tue.wakeTimeISO},
+    {id: 'wed', ...wed, quality: 'rested', updatedAt: wed.wakeTimeISO},
+    {id: 'thu', ...thu, quality: 'rested', updatedAt: thu.wakeTimeISO},
+    {id: 'fri', ...fri, quality: 'rested', updatedAt: fri.wakeTimeISO},
+    {id: 'sat', ...sat, quality: 'fair', updatedAt: sat.wakeTimeISO},
+  ];
+
+  const evalRes = evaluateSleepHealth(weekWithWeekendLogs, baseProfile);
+  assert.equal(evalRes.verdict, 'on-track');
+  assert.equal(evalRes.lastNightShortfallMin, 0);
+  assert.equal(evalRes.wakeAlignmentStatus, 'on-target');
+  assert.equal(evalRes.regularityScore, 100);
+  assert.equal(evalRes.targetHitRatePct, 100);
+  assert.equal(evalRes.latestIsWeekendOffDay, true);
+  assert.equal(evalRes.weekendRestCount, 2);
+
+  // Learned weekday schedule stays protected at ~23:15 -> 07:00 despite Fri/Sat sleeping in
+  const learned = learnSleepSchedule(weekWithWeekendLogs, baseProfile);
+  assert.equal(learned.learnedWakeTimeHHmm, '07:00');
+  assert.equal(learned.learnedBedTimeHHmm, '23:15');
+
+  // If weekend protection is turned OFF, those same Fri/Sat nights flag late wake & drift
+  const strictEval = evaluateSleepHealth(weekWithWeekendLogs, {
+    ...baseProfile,
+    weekendRelaxedEnabled: false,
+  });
+  assert.equal(strictEval.verdict, 'needs-improvement');
+
+  // A genuine weekday (Monday) late wake still triggers honest feedback
+  const lateMonday = computeSleepInterval('01:30', '09:00', '2026-12-14');
+  const lateWeekdayEval = evaluateSleepHealth(
+    [
+      ...weekWithWeekendLogs,
+      {id: 'mon-late', ...lateMonday, quality: 'fair', updatedAt: lateMonday.wakeTimeISO},
+    ],
+    baseProfile
+  );
+  assert.equal(lateWeekdayEval.verdict, 'needs-improvement');
+});
+
+test('weekend-only sleep logs and late weekend mornings avoid shortfalls and keep morning hydration boost', () => {
+  const fri = computeSleepInterval('01:00', '10:30', '2026-12-11'); // 9h30m Friday
+  const sun = computeSleepInterval('02:30', '08:30', '2026-12-13'); // 6h Sunday
+  const evalWeekendOnly = evaluateSleepHealth(
+    [
+      {id: 'f1', ...fri, quality: 'rested', updatedAt: fri.wakeTimeISO},
+      {id: 'su1', ...sun, quality: 'fair', updatedAt: sun.wakeTimeISO},
+    ],
+    baseProfile
+  );
+  assert.equal(evalWeekendOnly.verdict, 'on-track');
+  assert.equal(evalWeekendOnly.lastNightShortfallMin, 0);
+  assert.equal(evalWeekendOnly.regularityScore, 100);
+  assert.equal(evalWeekendOnly.latestIsWeekendOffDay, true);
+
+  // Opening app at 11:15 AM on Saturday after waking at 11:00 AM keeps Morning Rehydration active & on-track
+  const satLateWake = computeSleepInterval('02:00', '11:00', '2026-12-12');
+  const paceSat = computeHydrationPace(
+    baseProfile,
+    [{id: 'sat-wake', ...satLateWake, quality: 'rested', updatedAt: satLateWake.wakeTimeISO}],
+    [],
+    2500,
+    0,
+    new Date(2026, 11, 12, 11, 15, 0),
+    false
+  );
+  assert.equal(paceSat.inMorningBoostWindow, true);
+  assert.equal(paceSat.status, 'on-track');
+
+  // Even waking at 2:15 PM on Sunday still opens the Morning Rehydration window without penalizing
+  const sunVeryLateWake = computeSleepInterval('04:00', '14:15', '2026-12-13');
+  const paceSun = computeHydrationPace(
+    baseProfile,
+    [{id: 'sun-wake', ...sunVeryLateWake, quality: 'rested', updatedAt: sunVeryLateWake.wakeTimeISO}],
+    [],
+    2500,
+    0,
+    new Date(2026, 11, 13, 14, 30, 0),
+    false
+  );
+  assert.equal(paceSun.inMorningBoostWindow, true);
+  assert.equal(paceSun.status, 'on-track');
+});
 
 

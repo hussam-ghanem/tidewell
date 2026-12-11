@@ -27,6 +27,7 @@ import {
   computeWorkoutConsistency,
   evaluateSleepHealth,
   formatTimeShort,
+  getProfileSleepGoalMin,
   learnSleepSchedule,
   mlToDisplay,
   toDateKey,
@@ -100,8 +101,23 @@ interface WellnessContextValue {
   updateReminders: (patch: Partial<ReminderSettings>) => void;
   pauseReminders: (minutes: number) => void;
   resumeReminders: () => void;
-  logDrink: (volumeMl: number, drinkTypeId: string, note?: string, customTimestampISO?: string) => void;
-  updateHydrationLog: (id: string, patch: {volumeMl?: number; drinkTypeId?: string; timestamp?: string; note?: string}) => void;
+  logDrink: (
+    volumeMl: number,
+    drinkTypeId: string,
+    note?: string,
+    customTimestampISO?: string,
+    intervalStartISO?: string
+  ) => void;
+  updateHydrationLog: (
+    id: string,
+    patch: {
+      volumeMl?: number;
+      drinkTypeId?: string;
+      timestamp?: string;
+      intervalStartISO?: string;
+      note?: string;
+    }
+  ) => void;
   deleteHydrationLog: (id: string) => void;
   startSleepTimer: () => void;
   cancelSleepTimer: () => void;
@@ -858,11 +874,31 @@ export const WellnessProvider: React.FC<{children: React.ReactNode}> = ({childre
 
   const updateProfile = useCallback((patch: Partial<UserProfile>) => {
     const ts = new Date().toISOString();
-    setSnapshot((prev) => ({
-      ...prev,
-      profile: {...prev.profile, ...patch, updatedAt: ts},
-      lastLocalSaveAt: ts,
-    }));
+    setSnapshot((prev) => {
+      const sleepGoalChanged =
+        (patch.wakeTime !== undefined && patch.wakeTime !== prev.profile.wakeTime) ||
+        (patch.sleepGoalHours !== undefined && patch.sleepGoalHours !== prev.profile.sleepGoalHours);
+      const prevGoalMin = getProfileSleepGoalMin(prev.profile);
+      const prevWakeTime = prev.profile.wakeTime;
+      const nextSleepSessions = sleepGoalChanged
+        ? prev.sleepSessions.map((s) =>
+            s.goalDurationMinAtLog === undefined || s.goalWakeTimeAtLog === undefined
+              ? {
+                  ...s,
+                  goalDurationMinAtLog: s.goalDurationMinAtLog ?? prevGoalMin,
+                  goalWakeTimeAtLog: s.goalWakeTimeAtLog ?? prevWakeTime,
+                }
+              : s
+          )
+        : prev.sleepSessions;
+
+      return {
+        ...prev,
+        profile: {...prev.profile, ...patch, updatedAt: ts},
+        sleepSessions: nextSleepSessions,
+        lastLocalSaveAt: ts,
+      };
+    });
   }, []);
 
   const updateReminders = useCallback((patch: Partial<ReminderSettings>) => {
@@ -889,7 +925,13 @@ export const WellnessProvider: React.FC<{children: React.ReactNode}> = ({childre
   }, [updateReminders, showToast]);
 
   const logDrink = useCallback(
-    (volumeMl: number, drinkTypeId: string, note?: string, customTimestampISO?: string) => {
+    (
+      volumeMl: number,
+      drinkTypeId: string,
+      note?: string,
+      customTimestampISO?: string,
+      intervalStartISO?: string
+    ) => {
       const ts = new Date().toISOString();
       const logTimeISO = customTimestampISO ?? ts;
       const logDateKey = toDateKey(new Date(logTimeISO));
@@ -900,6 +942,7 @@ export const WellnessProvider: React.FC<{children: React.ReactNode}> = ({childre
         id,
         dateKey: logDateKey,
         timestamp: logTimeISO,
+        intervalStartISO,
         drinkTypeId: drink.id,
         volumeMl,
         note,
@@ -933,7 +976,10 @@ export const WellnessProvider: React.FC<{children: React.ReactNode}> = ({childre
 
       const displayVol = mlToDisplay(volumeMl, snapshot.profile.volumeUnit);
       const dateSuffix = logDateKey !== todayKey ? ` on ${logDateKey}` : '';
-      showToast(`Logged ${displayVol} ${drink.name}${dateSuffix}`, () => {
+      const rangeSuffix = intervalStartISO
+        ? ` (${formatTimeShort(intervalStartISO)} – ${formatTimeShort(logTimeISO)})`
+        : '';
+      showToast(`Logged ${displayVol} ${drink.name}${rangeSuffix}${dateSuffix}`, () => {
         setSnapshot((prev) => ({
           ...prev,
           hydrationLogs: prev.hydrationLogs.filter((l) => l.id !== id),
@@ -955,7 +1001,16 @@ export const WellnessProvider: React.FC<{children: React.ReactNode}> = ({childre
   );
 
   const updateHydrationLog = useCallback(
-    (id: string, patch: {volumeMl?: number; drinkTypeId?: string; timestamp?: string; note?: string}) => {
+    (
+      id: string,
+      patch: {
+        volumeMl?: number;
+        drinkTypeId?: string;
+        timestamp?: string;
+        intervalStartISO?: string;
+        note?: string;
+      }
+    ) => {
       const ts = new Date().toISOString();
       setSnapshot((prev) => ({
         ...prev,
@@ -1023,22 +1078,26 @@ export const WellnessProvider: React.FC<{children: React.ReactNode}> = ({childre
       const bedDate = new Date(snapshot.activeSleepStartISO);
       const durationMin = Math.max(1, Math.round((wakeDate.getTime() - bedDate.getTime()) / 60_000));
       const ts = wakeDate.toISOString();
-      const newSession: SleepSession = {
-        id: `s-${Date.now()}`,
-        dateKey: toDateKey(wakeDate),
-        bedTimeISO: bedDate.toISOString(),
-        wakeTimeISO: ts,
-        durationMin,
-        quality,
-        notes,
-        updatedAt: ts,
-      };
-      setSnapshot((prev) => ({
-        ...prev,
-        activeSleepStartISO: null,
-        sleepSessions: [newSession, ...prev.sleepSessions],
-        lastLocalSaveAt: ts,
-      }));
+      setSnapshot((prev) => {
+        const newSession: SleepSession = {
+          id: `s-${Date.now()}`,
+          dateKey: toDateKey(wakeDate),
+          bedTimeISO: bedDate.toISOString(),
+          wakeTimeISO: ts,
+          durationMin,
+          quality,
+          notes,
+          goalDurationMinAtLog: getProfileSleepGoalMin(prev.profile),
+          goalWakeTimeAtLog: prev.profile.wakeTime,
+          updatedAt: ts,
+        };
+        return {
+          ...prev,
+          activeSleepStartISO: null,
+          sleepSessions: [newSession, ...prev.sleepSessions],
+          lastLocalSaveAt: ts,
+        };
+      });
       showToast('Sleep logged — schedule updated');
     },
     [snapshot.activeSleepStartISO, showToast]
@@ -1055,21 +1114,25 @@ export const WellnessProvider: React.FC<{children: React.ReactNode}> = ({childre
       const targetKey = wakeDateKey || toDateKey();
       const interval = computeSleepInterval(bedHHmm, wakeHHmm, targetKey);
       const ts = new Date().toISOString();
-      const session: SleepSession = {
-        id: `s-${Date.now()}`,
-        dateKey: interval.dateKey,
-        bedTimeISO: interval.bedTimeISO,
-        wakeTimeISO: interval.wakeTimeISO,
-        durationMin: interval.durationMin,
-        quality,
-        notes: notes?.trim() || undefined,
-        updatedAt: ts,
-      };
-      setSnapshot((prev) => ({
-        ...prev,
-        sleepSessions: [session, ...prev.sleepSessions],
-        lastLocalSaveAt: ts,
-      }));
+      setSnapshot((prev) => {
+        const session: SleepSession = {
+          id: `s-${Date.now()}`,
+          dateKey: interval.dateKey,
+          bedTimeISO: interval.bedTimeISO,
+          wakeTimeISO: interval.wakeTimeISO,
+          durationMin: interval.durationMin,
+          quality,
+          notes: notes?.trim() || undefined,
+          goalDurationMinAtLog: getProfileSleepGoalMin(prev.profile),
+          goalWakeTimeAtLog: prev.profile.wakeTime,
+          updatedAt: ts,
+        };
+        return {
+          ...prev,
+          sleepSessions: [session, ...prev.sleepSessions],
+          lastLocalSaveAt: ts,
+        };
+      });
       showToast('Sleep log saved');
     },
     [showToast]
@@ -1080,11 +1143,31 @@ export const WellnessProvider: React.FC<{children: React.ReactNode}> = ({childre
       const ts = new Date().toISOString();
       setSnapshot((prev) => {
         const exists = session.id && prev.sleepSessions.some((s) => s.id === session.id);
+        const currentGoalMin = getProfileSleepGoalMin(prev.profile);
+        const currentWake = prev.profile.wakeTime;
         const updatedList = exists
           ? prev.sleepSessions.map((s) =>
-              s.id === session.id ? {...s, ...session, id: s.id, updatedAt: ts} : s
+              s.id === session.id
+                ? {
+                    ...s,
+                    ...session,
+                    id: s.id,
+                    goalDurationMinAtLog: s.goalDurationMinAtLog ?? currentGoalMin,
+                    goalWakeTimeAtLog: s.goalWakeTimeAtLog ?? currentWake,
+                    updatedAt: ts,
+                  }
+                : s
             )
-          : [{...session, id: session.id ?? `s-${Date.now()}`, updatedAt: ts}, ...prev.sleepSessions];
+          : [
+              {
+                ...session,
+                id: session.id ?? `s-${Date.now()}`,
+                goalDurationMinAtLog: session.goalDurationMinAtLog ?? currentGoalMin,
+                goalWakeTimeAtLog: session.goalWakeTimeAtLog ?? currentWake,
+                updatedAt: ts,
+              },
+              ...prev.sleepSessions,
+            ];
         return {...prev, sleepSessions: updatedList, lastLocalSaveAt: ts};
       });
       showToast('Sleep record saved');

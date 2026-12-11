@@ -23,6 +23,7 @@ import {
   formatDuration,
   formatTimeAgo,
   formatTimeShort,
+  isWeekendOffDay,
   mlToDisplay,
   summarizeSleepByDay,
   toDateKey,
@@ -368,11 +369,13 @@ export const HomeView: React.FC<HomeViewProps> = ({onNavigate, onOpenSettings}) 
                 <p className="text-xs text-indigo-100/90">
                   {snapshot.activeSleepStartISO
                     ? 'Sleep timer active'
-                    : sleepEval.recoveryNudgeMin && sleepEval.recoveryNudgeMin > 0
-                      ? 'Recovery schedule active'
-                      : learnedSleep.hasEnoughData
-                        ? 'Adaptive sleep rhythm'
-                        : 'Bedtime & recovery'}
+                    : sleepEval.latestIsWeekendOffDay && sleepEval.verdict === 'on-track'
+                      ? 'Weekend rest · Extra sleep OK'
+                      : sleepEval.recoveryNudgeMin && sleepEval.recoveryNudgeMin > 0
+                        ? 'Recovery schedule active'
+                        : learnedSleep.hasEnoughData
+                          ? 'Adaptive sleep rhythm'
+                          : 'Bedtime & recovery'}
                 </p>
               </div>
             </div>
@@ -399,9 +402,15 @@ export const HomeView: React.FC<HomeViewProps> = ({onNavigate, onOpenSettings}) 
                 ? `Started at ${formatTimeShort(snapshot.activeSleepStartISO)} · Tap to wake up`
                 : displaySleepDay
                   ? displaySleepDay.dateKey === todayKey
-                    ? `${displaySleepDay.sessions.length > 1 ? `Today (${displaySleepDay.sessions.length} sleeps)` : displaySleepDay.hasMainSleep ? 'Today' : 'Day sleep today'} · Wake ${formatTimeShort(snapshot.profile.wakeTime)}`
-                    : `${displaySleepDay.dateKey} · Wake target ${formatTimeShort(snapshot.profile.wakeTime)}`
-                  : `Target wake-up · Cutoff ${formatTimeShort(cutoffStatus.cutoffTimeFormatted)}`}
+                    ? isWeekendOffDay(displaySleepDay.dateKey, snapshot.profile)
+                      ? `${displaySleepDay.sessions.length > 1 ? `Today (${displaySleepDay.sessions.length} sleeps)` : 'Today'} · Weekend off-day (no penalty)`
+                      : `${displaySleepDay.sessions.length > 1 ? `Today (${displaySleepDay.sessions.length} sleeps)` : displaySleepDay.hasMainSleep ? 'Today' : 'Day sleep today'} · Wake ${formatTimeShort(displaySleepDay.mainSession.goalWakeTimeAtLog ?? snapshot.profile.wakeTime)}`
+                    : isWeekendOffDay(displaySleepDay.dateKey, snapshot.profile)
+                      ? `${displaySleepDay.dateKey} · Weekend rest`
+                      : `${displaySleepDay.dateKey} · Wake target ${formatTimeShort(displaySleepDay.mainSession.goalWakeTimeAtLog ?? snapshot.profile.wakeTime)}`
+                  : isWeekendOffDay(now, snapshot.profile)
+                    ? `Weekend off-day · Cutoff ${formatTimeShort(cutoffStatus.cutoffTimeFormatted)}`
+                    : `Target wake-up · Cutoff ${formatTimeShort(cutoffStatus.cutoffTimeFormatted)}`}
             </p>
           </div>
 
