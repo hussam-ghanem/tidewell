@@ -57,6 +57,7 @@ export const HomeView: React.FC<HomeViewProps> = ({onNavigate, onOpenSettings}) 
     pace,
     learnedSleep,
     cutoffStatus,
+    sleepTimerStatus,
     showCutoffAlert,
     sleepEval,
     streak,
@@ -368,7 +369,9 @@ export const HomeView: React.FC<HomeViewProps> = ({onNavigate, onOpenSettings}) 
                 </h2>
                 <p className="text-xs text-indigo-100/90">
                   {snapshot.activeSleepStartISO
-                    ? 'Sleep timer active'
+                    ? sleepTimerStatus?.likelyForgotToStop
+                      ? 'Timer left running · Forgot to stop?'
+                      : 'Sleep timer active'
                     : sleepEval.latestIsWeekendOffDay && sleepEval.verdict === 'on-track'
                       ? 'Weekend rest · Extra sleep OK'
                       : sleepEval.recoveryNudgeMin && sleepEval.recoveryNudgeMin > 0
@@ -381,8 +384,12 @@ export const HomeView: React.FC<HomeViewProps> = ({onNavigate, onOpenSettings}) 
             </div>
 
             {snapshot.activeSleepStartISO ? (
-              <span className="text-xs font-bold text-emerald-300 tracking-tight shrink-0">
-                Active
+              <span
+                className={`text-xs font-bold tracking-tight shrink-0 ${
+                  sleepTimerStatus?.likelyForgotToStop ? 'text-amber-300' : 'text-emerald-300'
+                }`}
+              >
+                {sleepTimerStatus?.likelyForgotToStop ? 'Forgot?' : 'Active'}
               </span>
             ) : (
               <ArrowUpRight className="w-4 h-4 text-indigo-200 group-hover:translate-x-0.5 group-hover:-translate-y-0.5 transition-transform shrink-0" />
@@ -392,14 +399,18 @@ export const HomeView: React.FC<HomeViewProps> = ({onNavigate, onOpenSettings}) 
           <div className="my-4">
             <div className="font-mono-tabular text-2xl sm:text-[26px] font-extrabold tracking-tight text-white">
               {snapshot.activeSleepStartISO
-                ? 'Asleep'
+                ? sleepTimerStatus?.likelyForgotToStop
+                  ? formatDuration(sleepTimerStatus.elapsedMin)
+                  : 'Asleep'
                 : displaySleepDay
                   ? formatDuration(displaySleepDay.totalDurationMin)
                   : formatTimeShort(snapshot.profile.wakeTime)}
             </div>
             <p className="mt-1 text-xs text-indigo-100/85">
               {snapshot.activeSleepStartISO
-                ? `Started at ${formatTimeShort(snapshot.activeSleepStartISO)} · Tap to wake up`
+                ? sleepTimerStatus?.likelyForgotToStop
+                  ? `Started ${formatTimeShort(snapshot.activeSleepStartISO)} · Tap to set wake time`
+                  : `Started at ${formatTimeShort(snapshot.activeSleepStartISO)} · Tap to wake up`
                 : displaySleepDay
                   ? displaySleepDay.dateKey === todayKey
                     ? isWeekendOffDay(displaySleepDay.dateKey, snapshot.profile)

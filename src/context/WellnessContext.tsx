@@ -11,6 +11,7 @@ import {
   SleepEvaluation,
   SleepQuality,
   SleepSession,
+  SleepTimerInference,
   ThemeMode,
   UserProfile,
   WellnessSnapshot,
@@ -28,6 +29,7 @@ import {
   evaluateSleepHealth,
   formatTimeShort,
   getProfileSleepGoalMin,
+  inferSleepTimerStatus,
   learnSleepSchedule,
   mlToDisplay,
   toDateKey,
@@ -79,6 +81,7 @@ interface WellnessContextValue {
   pace: HydrationPaceResult;
   learnedSleep: LearnedSleepSchedule;
   cutoffStatus: BedtimeCutoffStatus;
+  sleepTimerStatus: SleepTimerInference | null;
   showCutoffAlert: boolean;
   isManualCutoffPreview: boolean;
   sleepEval: SleepEvaluation;
@@ -121,7 +124,7 @@ interface WellnessContextValue {
   deleteHydrationLog: (id: string) => void;
   startSleepTimer: () => void;
   cancelSleepTimer: () => void;
-  finishSleepTimer: (quality: SleepQuality, notes?: string) => void;
+  finishSleepTimer: (quality: SleepQuality, notes?: string, customWakeISO?: string) => void;
   quickLogLastNightSleep: (
     bedHHmm: string,
     wakeHHmm: string,
@@ -499,7 +502,18 @@ export const WellnessProvider: React.FC<{children: React.ReactNode}> = ({childre
     return active[0] ?? null;
   }, [snapshot.hydrationLogs]);
 
-  const isActivelySleeping = Boolean(snapshot.activeSleepStartISO);
+  const sleepTimerStatus = useMemo(
+    () =>
+      snapshot.activeSleepStartISO
+        ? inferSleepTimerStatus(snapshot.activeSleepStartISO, snapshot.profile, now)
+        : null,
+    [snapshot.activeSleepStartISO, snapshot.profile, now]
+  );
+
+  // If the sleep timer appears forgotten in the daytime, don't freeze daytime water reminders
+  const isActivelySleeping = Boolean(
+    snapshot.activeSleepStartISO && !sleepTimerStatus?.likelyForgotToStop
+  );
 
   const pace = useMemo(
     () =>
@@ -1072,10 +1086,14 @@ export const WellnessProvider: React.FC<{children: React.ReactNode}> = ({childre
   }, []);
 
   const finishSleepTimer = useCallback(
-    (quality: SleepQuality, notes?: string) => {
+    (quality: SleepQuality, notes?: string, customWakeISO?: string) => {
       if (!snapshot.activeSleepStartISO) return;
-      const wakeDate = new Date();
       const bedDate = new Date(snapshot.activeSleepStartISO);
+      const parsedWake = customWakeISO ? new Date(customWakeISO) : new Date();
+      const wakeDate =
+        !Number.isNaN(parsedWake.getTime()) && parsedWake.getTime() > bedDate.getTime()
+          ? parsedWake
+          : new Date();
       const durationMin = Math.max(1, Math.round((wakeDate.getTime() - bedDate.getTime()) / 60_000));
       const ts = wakeDate.toISOString();
       setSnapshot((prev) => {
@@ -1456,6 +1474,7 @@ export const WellnessProvider: React.FC<{children: React.ReactNode}> = ({childre
       pace,
       learnedSleep,
       cutoffStatus,
+      sleepTimerStatus,
       showCutoffAlert,
       isManualCutoffPreview: manualTestCutoff,
       sleepEval,
@@ -1517,6 +1536,7 @@ export const WellnessProvider: React.FC<{children: React.ReactNode}> = ({childre
       pace,
       learnedSleep,
       cutoffStatus,
+      sleepTimerStatus,
       showCutoffAlert,
       manualTestCutoff,
       sleepEval,

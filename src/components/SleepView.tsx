@@ -50,6 +50,7 @@ export const SleepView: React.FC<{
     now,
     learnedSleep,
     cutoffStatus,
+    sleepTimerStatus,
     sleepEval,
     startSleepTimer,
     cancelSleepTimer,
@@ -74,6 +75,11 @@ export const SleepView: React.FC<{
 
   // Finish Timer Modal State
   const [finishQuality, setFinishQuality] = useState<SleepQuality>('rested');
+  const [finishWakeDate, setFinishWakeDate] = useState<string>(() => toDateKey());
+  const [finishWakeTime, setFinishWakeTime] = useState<string>(() =>
+    `${String(new Date().getHours()).padStart(2, '0')}:${String(new Date().getMinutes()).padStart(2, '0')}`
+  );
+  const [finishTimerError, setFinishTimerError] = useState<string | null>(null);
 
   // Manual Full Log/Edit Form
   const [wakeDate, setWakeDate] = useState<string>(toDateKey());
@@ -194,9 +200,57 @@ export const SleepView: React.FC<{
     setShowLogModal(false);
   };
 
+  const openFinishTimerModal = () => {
+    const fallbackNowHHmm = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+    setFinishQuality('rested');
+    setFinishWakeDate(sleepTimerStatus?.suggestedWakeDateKey ?? toDateKey(now));
+    setFinishWakeTime(sleepTimerStatus?.suggestedWakeHHmm ?? fallbackNowHHmm);
+    setFinishTimerError(null);
+    setShowFinishTimerModal(true);
+  };
+
+  const finishWakePreview = useMemo(() => {
+    if (!snapshot.activeSleepStartISO) return null;
+    const bed = new Date(snapshot.activeSleepStartISO);
+    const [wy, wm, wd] = (finishWakeDate || toDateKey(now)).split('-').map(Number);
+    const [wh, wmin] = (finishWakeTime || '07:00').split(':').map(Number);
+    const wake = new Date(wy, (wm || 1) - 1, wd || 1, wh || 0, wmin || 0, 0, 0);
+    const durationMin = Math.round((wake.getTime() - bed.getTime()) / 60_000);
+    const valid =
+      !Number.isNaN(wake.getTime()) &&
+      durationMin >= 1 &&
+      wake.getTime() <= now.getTime() + 5 * 60_000;
+    return {
+      bed,
+      wake,
+      durationMin,
+      valid,
+      isFuture: wake.getTime() > now.getTime() + 5 * 60_000,
+      isNap:
+        valid &&
+        isDaytimeNap({
+          id: 'finish-preview',
+          dateKey: toDateKey(wake),
+          bedTimeISO: bed.toISOString(),
+          wakeTimeISO: wake.toISOString(),
+          durationMin,
+          quality: finishQuality,
+          updatedAt: '',
+        }),
+    };
+  }, [snapshot.activeSleepStartISO, finishWakeDate, finishWakeTime, finishQuality, now]);
+
   const handleFinishActiveTimer = (e: React.FormEvent) => {
     e.preventDefault();
-    finishSleepTimer(finishQuality);
+    if (!finishWakePreview || !finishWakePreview.valid) {
+      setFinishTimerError(
+        finishWakePreview?.isFuture
+          ? 'Wake-up time cannot be in the future.'
+          : 'Wake-up time must be after you went to sleep.'
+      );
+      return;
+    }
+    finishSleepTimer(finishQuality, undefined, finishWakePreview.wake.toISOString());
     setShowFinishTimerModal(false);
   };
 
@@ -249,7 +303,9 @@ export const SleepView: React.FC<{
                   {formatDuration(activeSleepMinutes)}
                 </div>
                 <p className="text-sm text-indigo-100 mt-1">
-                  Sleeping since {formatTimeShort(snapshot.activeSleepStartISO)} · Tap &quot;I Woke Up&quot; when ready
+                  {sleepTimerStatus?.likelyForgotToStop
+                    ? `Sleeping since ${formatTimeShort(snapshot.activeSleepStartISO)} · Forgot to tap I Woke Up? Set your actual wake time`
+                    : `Sleeping since ${formatTimeShort(snapshot.activeSleepStartISO)} · Tap "I Woke Up" when ready`}
                 </p>
               </div>
             ) : (
@@ -284,13 +340,10 @@ export const SleepView: React.FC<{
             {snapshot.activeSleepStartISO ? (
               <>
                 <button
-                  onClick={() => {
-                    setFinishQuality('rested');
-                    setShowFinishTimerModal(true);
-                  }}
+                  onClick={openFinishTimerModal}
                   className="px-6 py-3.5 rounded-2xl bg-emerald-500 hover:bg-emerald-400 text-white text-sm font-bold shadow-lg active:scale-[0.97] transition min-h-[52px] whitespace-nowrap"
                 >
-                  I Woke Up
+                  {sleepTimerStatus?.likelyForgotToStop ? 'Set Actual Wake Time' : 'I Woke Up'}
                 </button>
                 <button
                   onClick={cancelSleepTimer}
@@ -542,10 +595,12 @@ export const SleepView: React.FC<{
                           : 'On target'}
                       </span>
                       <span className="block text-[10px] text-slate-500 dark:text-slate-400">
-                        {sleepEval.evaluatedWakeGoalHHmm &&
-                        sleepEval.evaluatedWakeGoalHHmm !== snapshot.profile.wakeTime
-                          ? `Logged vs ${formatTimeShort(sleepEval.evaluatedWakeGoalHHmm)}`
-                          : `Goal ${formatTimeShort(snapshot.profile.wakeTime)}`}
+                        {typeof sleepEval.wakeGoalHitRatePct === 'number' && (sleepEval.accountableNightsCount ?? 0) > 0
+                          ? `${sleepEval.wakeGoalHitRatePct}% within ±${sleepEval.wakeGoalToleranceMin ?? 15}m`
+                          : sleepEval.evaluatedWakeGoalHHmm &&
+                              sleepEval.evaluatedWakeGoalHHmm !== snapshot.profile.wakeTime
+                            ? `Logged vs ${formatTimeShort(sleepEval.evaluatedWakeGoalHHmm)}`
+                            : `Goal ${formatTimeShort(snapshot.profile.wakeTime)}`}
                       </span>
                     </div>
                     <div>
@@ -846,41 +901,154 @@ export const SleepView: React.FC<{
               className="w-full sm:max-w-md rounded-t-3xl sm:rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 shadow-2xl"
             >
             <div className="flex items-center justify-between pb-3 border-b border-slate-100 dark:border-slate-800">
-              <h3 className="text-lg font-bold text-slate-900 dark:text-white">
-                Good Morning
-              </h3>
+              <div>
+                <h3 className="text-lg font-bold text-slate-900 dark:text-white">
+                  {sleepTimerStatus?.likelyForgotToStop ? 'Confirm When You Woke Up' : 'Good Morning'}
+                </h3>
+                {snapshot.activeSleepStartISO && (
+                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                    Went to sleep {formatTimeShort(snapshot.activeSleepStartISO)} ({toDateKey(new Date(snapshot.activeSleepStartISO))})
+                  </p>
+                )}
+              </div>
               <button
                 onClick={() => setShowFinishTimerModal(false)}
+                aria-label="Close wake timer modal"
                 className="p-2 rounded-xl text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
             <form onSubmit={handleFinishActiveTimer} className="mt-4 space-y-4">
-              <p className="text-sm text-slate-600 dark:text-slate-300">
-                Slept <strong className="font-mono-tabular">{formatDuration(activeSleepMinutes)}</strong>. How rested do you feel?
-              </p>
-              <div className="grid grid-cols-3 gap-2">
-                {(['rested', 'fair', 'restless'] as SleepQuality[]).map((q) => (
+              {sleepTimerStatus?.likelyForgotToStop && (
+                <div className="rounded-xl border border-amber-200 dark:border-amber-800/70 bg-amber-50/80 dark:bg-amber-950/30 px-3.5 py-2.5 text-xs text-amber-900 dark:text-amber-200">
+                  Timer ran for <strong className="font-mono-tabular">{formatDuration(sleepTimerStatus.elapsedMin)}</strong>. We pre-filled{' '}
+                  <strong className="font-mono-tabular">{formatTimeShort(sleepTimerStatus.suggestedWakeHHmm)}</strong>—adjust below if you woke at a different time.
+                </div>
+              )}
+
+              <div className="flex flex-wrap gap-2">
+                {sleepTimerStatus && (
                   <button
                     type="button"
-                    key={q}
-                    onClick={() => setFinishQuality(q)}
-                    className={`py-2.5 rounded-xl border text-xs font-semibold capitalize min-h-[44px] ${
-                      finishQuality === q
-                        ? 'border-indigo-600 bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300'
-                        : 'border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300'
-                    }`}
+                    onClick={() => {
+                      setFinishWakeDate(sleepTimerStatus.suggestedWakeDateKey);
+                      setFinishWakeTime(sleepTimerStatus.suggestedWakeHHmm);
+                      setFinishTimerError(null);
+                    }}
+                    className="px-3 py-1.5 rounded-xl border border-indigo-200 dark:border-indigo-800 bg-indigo-50/80 dark:bg-indigo-950/40 text-[11px] font-semibold text-indigo-700 dark:text-indigo-300 hover:border-indigo-500"
                   >
-                    {q}
+                    {sleepTimerStatus.reason === 'forgotten-nap'
+                      ? `90m Nap (${formatTimeShort(sleepTimerStatus.suggestedWakeHHmm)})`
+                      : `Wake Goal (${formatTimeShort(snapshot.profile.wakeTime)})`}
                   </button>
-                ))}
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    const nowHHmm = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+                    setFinishWakeDate(toDateKey(now));
+                    setFinishWakeTime(nowHHmm);
+                    setFinishTimerError(null);
+                  }}
+                  className="px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-[11px] font-semibold text-slate-700 dark:text-slate-200 hover:border-indigo-400"
+                >
+                  Woke Now ({formatTimeShort(now.toISOString())})
+                </button>
               </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1">
+                    Wake-Up Date
+                  </label>
+                  <input
+                    type="date"
+                    max={toDateKey(now)}
+                    value={finishWakeDate}
+                    onChange={(e) => {
+                      setFinishWakeDate(e.target.value);
+                      setFinishTimerError(null);
+                    }}
+                    className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm font-mono-tabular text-slate-900 dark:text-white"
+                    required
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1">
+                    Actual Wake Time
+                  </label>
+                  <input
+                    type="time"
+                    value={finishWakeTime}
+                    onChange={(e) => {
+                      setFinishWakeTime(e.target.value);
+                      setFinishTimerError(null);
+                    }}
+                    className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm font-mono-tabular text-slate-900 dark:text-white"
+                    required
+                  />
+                </div>
+              </div>
+
+              {finishWakePreview && (
+                <div className="rounded-xl bg-slate-50 dark:bg-slate-800/50 px-3.5 py-2.5 flex items-center justify-between text-xs">
+                  <span className="text-slate-500 dark:text-slate-400">
+                    {finishWakePreview.valid
+                      ? finishWakePreview.isNap
+                        ? 'Day sleep / Nap (counts toward daily rest)'
+                        : 'Overnight sleep'
+                      : 'Invalid wake time'}
+                  </span>
+                  <span className="font-mono-tabular font-bold text-indigo-600 dark:text-indigo-400">
+                    {finishWakePreview.valid ? formatDuration(finishWakePreview.durationMin) : '—'}
+                  </span>
+                </div>
+              )}
+
+              {finishTimerError && (
+                <p className="text-xs font-medium text-rose-600 dark:text-rose-400">
+                  {finishTimerError}
+                </p>
+              )}
+
+              <div>
+                <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1.5">
+                  How rested do you feel?
+                </label>
+                <div className="grid grid-cols-3 gap-2">
+                  {(['rested', 'fair', 'restless'] as SleepQuality[]).map((q) => (
+                    <button
+                      type="button"
+                      key={q}
+                      onClick={() => setFinishQuality(q)}
+                      className={`py-2.5 rounded-xl border text-xs font-semibold capitalize min-h-[44px] ${
+                        finishQuality === q
+                          ? 'border-indigo-600 bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300'
+                          : 'border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300'
+                      }`}
+                    >
+                      {q}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
               <button
                 type="submit"
                 className="w-full rounded-xl bg-indigo-600 text-white py-3 text-sm font-semibold hover:bg-indigo-700 min-h-[48px]"
               >
                 Save Sleep Session
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  cancelSleepTimer();
+                  setShowFinishTimerModal(false);
+                }}
+                className="w-full rounded-xl py-2 text-xs font-medium text-slate-500 hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-200"
+              >
+                Discard timer without saving
               </button>
             </form>
             </motion.div>

@@ -9,6 +9,7 @@ import {
   SleepCycleOption,
   SleepEvaluation,
   SleepSession,
+  SleepTimerInference,
   UserProfile,
   VolumeUnit,
   WeatherCache,
@@ -179,6 +180,7 @@ export function getProfileSleepGoalMin(profile: Pick<UserProfile, 'sleepGoalHour
 }
 
 export const DEFAULT_WEEKEND_DAYS = [5, 6, 0]; // Friday, Saturday, Sunday
+export const WAKE_GOAL_TOLERANCE_MIN = 15; // Waking within ±15m (incl. ±10m) counts as hitting wake goal
 
 export function getWeekendDays(
   profile: Pick<UserProfile, 'weekendRelaxedEnabled' | 'weekendDays'>
@@ -425,6 +427,83 @@ export function computeSleepInterval(
     bedTimeISO: bedDate.toISOString(),
     wakeTimeISO: wakeDate.toISOString(),
     durationMin,
+  };
+}
+
+/**
+ * Detects when an active "I'm Going to Sleep" timer was likely forgotten in the morning
+ * (e.g., still running >90m past workday wake-up goal, >=11h elapsed, or >=5h for a daytime nap)
+ * and suggests the user's most likely wake-up timestamp so they can confirm or adjust it cleanly.
+ */
+export function inferSleepTimerStatus(
+  activeSleepStartISO: string,
+  profile: UserProfile,
+  now: Date = new Date()
+): SleepTimerInference {
+  const bedDate = new Date(activeSleepStartISO);
+  const safeBedMs = Number.isNaN(bedDate.getTime()) ? now.getTime() : bedDate.getTime();
+  const elapsedMin = Math.max(0, Math.round((now.getTime() - safeBedMs) / 60_000));
+
+  const formatHHmm = (d: Date) =>
+    `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+
+  const bedHour = new Date(safeBedMs).getHours();
+  const isNightSleepStart = bedHour >= 19 || bedHour <= 5;
+
+  let likelyForgotToStop = false;
+  let reason: SleepTimerInference['reason'] = null;
+  let suggestedWakeDate = new Date(now);
+
+  if (isNightSleepStart) {
+    // Find first occurrence of profile.wakeTime at least 2.5h after bedtime
+    let expectedWake = parseHHmmToday(profile.wakeTime, new Date(safeBedMs));
+    if (expectedWake.getTime() < safeBedMs + 150 * 60_000) {
+      expectedWake = addDays(expectedWake, 1);
+    }
+    const isWeekendAtExpectedWake = isWeekendOffDay(expectedWake, profile);
+    const pastWorkdayWakeGrace =
+      !isWeekendAtExpectedWake &&
+      now.getTime() >= expectedWake.getTime() + 90 * 60_000 &&
+      expectedWake.getTime() - safeBedMs >= 270 * 60_000;
+
+    if (elapsedMin >= 11 * 60 || pastWorkdayWakeGrace) {
+      likelyForgotToStop = true;
+      reason = pastWorkdayWakeGrace ? 'past-workday-wake' : 'long-timer';
+      const candidateDurationMin = Math.round((expectedWake.getTime() - safeBedMs) / 60_000);
+      if (
+        expectedWake.getTime() <= now.getTime() &&
+        candidateDurationMin >= 150 &&
+        candidateDurationMin <= 12 * 60
+      ) {
+        suggestedWakeDate = expectedWake;
+      } else {
+        const goalMin = getProfileSleepGoalMin(profile);
+        suggestedWakeDate = new Date(Math.min(now.getTime(), safeBedMs + goalMin * 60_000));
+      }
+    }
+  } else if (elapsedMin >= 5 * 60) {
+    likelyForgotToStop = true;
+    reason = 'forgotten-nap';
+    suggestedWakeDate = new Date(Math.min(now.getTime(), safeBedMs + 90 * 60_000));
+  }
+
+  if (suggestedWakeDate.getTime() <= safeBedMs) {
+    suggestedWakeDate = new Date(Math.max(now.getTime(), safeBedMs + 60_000));
+  }
+
+  const suggestedDurationMin = Math.max(
+    1,
+    Math.round((suggestedWakeDate.getTime() - safeBedMs) / 60_000)
+  );
+
+  return {
+    elapsedMin,
+    likelyForgotToStop,
+    reason,
+    suggestedWakeDate,
+    suggestedWakeDateKey: toDateKey(suggestedWakeDate),
+    suggestedWakeHHmm: formatHHmm(suggestedWakeDate),
+    suggestedDurationMin,
   };
 }
 
@@ -1205,6 +1284,8 @@ export function evaluateSleepHealth(
   });
   const latestWakeShiftMin = Math.round(wakeShifts[0]);
   const avgWakeShiftMin = Math.round(wakeShifts.reduce((s, x) => s + x, 0) / wakeShifts.length);
+  const wakeGoalHitCount = wakeShifts.filter((s) => Math.abs(s) <= WAKE_GOAL_TOLERANCE_MIN).length;
+  const wakeGoalHitRatePct = Math.round((wakeGoalHitCount / accountableDays.length) * 100);
 
   // When only 1 weekday night exists, measure drift directly vs the bed/wake goal active on that day
   const singleNightBedShift = Math.abs(
@@ -1240,10 +1321,10 @@ export function evaluateSleepHealth(
     wakeAlignmentStatus = 'early';
   }
 
-  // Sleep Regularity Index (0-100) across workdays
+  // Sleep Regularity Index (0-100) across workdays; ±12m wake variance (e.g. ±10m around goal) has 0 penalty
   const regPenalty =
     bedtimeDriftMin * 0.45 +
-    wakeDriftMin * 0.45 +
+    Math.max(0, wakeDriftMin - 12) * 0.45 +
     Math.max(0, Math.abs(avgWakeShiftMin) - 20) * 0.35 +
     Math.max(0, Math.abs(latestWakeShiftMin) - 30) * 0.2;
   const regularityScore = Math.max(0, Math.min(100, Math.round(100 - regPenalty)));
@@ -1366,6 +1447,10 @@ export function evaluateSleepHealth(
     recommendedBedTimeHHmm,
     morningLightRange,
     windDownStartHHmm,
+    wakeGoalHitRatePct,
+    wakeGoalHitCount,
+    accountableNightsCount: accountableDays.length,
+    wakeGoalToleranceMin: WAKE_GOAL_TOLERANCE_MIN,
     latestIsWeekendOffDay: latestIsWeekend,
     weekendRestCount: weekendDaysInRecent.length,
     recommendations,

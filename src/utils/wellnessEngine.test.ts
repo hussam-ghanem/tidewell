@@ -9,6 +9,7 @@ import {
   computeSleepCycleRecommendations,
   computeSleepInterval,
   evaluateSleepHealth,
+  inferSleepTimerStatus,
   isDaytimeNap,
   isWeekendOffDay,
   learnSleepSchedule,
@@ -711,5 +712,58 @@ test('weekend-only sleep logs and late weekend mornings avoid shortfalls and kee
   assert.equal(paceSun.inMorningBoostWindow, true);
   assert.equal(paceSun.status, 'on-track');
 });
+
+test('waking 10m before or after wake goal counts as on-target with 100% wake goal hit rate', () => {
+  const mon = computeSleepInterval('23:16', '06:50', '2026-12-07'); // -10m early wake
+  const tue = computeSleepInterval('23:16', '07:10', '2026-12-08'); // +10m late wake
+  const wed = computeSleepInterval('23:16', '07:00', '2026-12-09'); // exact wake goal
+  const sessions: SleepSession[] = [
+    {id: 'm1', ...mon, quality: 'rested', updatedAt: mon.wakeTimeISO},
+    {id: 't1', ...tue, quality: 'rested', updatedAt: tue.wakeTimeISO},
+    {id: 'w1', ...wed, quality: 'rested', updatedAt: wed.wakeTimeISO},
+  ];
+  const res = evaluateSleepHealth(sessions, baseProfile);
+  assert.equal(res.verdict, 'on-track');
+  assert.equal(res.wakeAlignmentStatus, 'on-target');
+  assert.equal(res.wakeGoalHitRatePct, 100);
+  assert.equal(res.wakeGoalHitCount, 3);
+  assert.equal(res.accountableNightsCount, 3);
+  assert.ok(res.lastNightShortfallMin < 30);
+  assert.ok(res.regularityScore >= 95, `Expected >=95 regularity, got ${res.regularityScore}`);
+});
+
+test('inferSleepTimerStatus detects forgotten wake-up taps and protects weekend sleep-ins', () => {
+  // Normal morning wakeup at 7:05 AM after 11:15 PM bedtime
+  const monBedISO = new Date(2026, 11, 7, 23, 15, 0).toISOString();
+  const normalCheck = inferSleepTimerStatus(monBedISO, baseProfile, new Date(2026, 11, 8, 7, 5, 0));
+  assert.equal(normalCheck.likelyForgotToStop, false);
+  assert.equal(normalCheck.suggestedWakeHHmm, '07:05');
+
+  // Forgot to tap until 10:00 AM Tuesday (>90m past 7:00 AM workday goal)
+  const forgotMorningCheck = inferSleepTimerStatus(
+    monBedISO,
+    baseProfile,
+    new Date(2026, 11, 8, 10, 0, 0)
+  );
+  assert.equal(forgotMorningCheck.likelyForgotToStop, true);
+  assert.equal(forgotMorningCheck.reason, 'past-workday-wake');
+  assert.equal(forgotMorningCheck.suggestedWakeDateKey, '2026-12-08');
+  assert.equal(forgotMorningCheck.suggestedWakeHHmm, '07:00');
+  assert.equal(forgotMorningCheck.suggestedDurationMin, 465); // 7h 45m
+
+  // Saturday weekend sleep-in: 1:00 AM -> 10:00 AM (9h < 11h) stays normal
+  const satBedISO = new Date(2026, 11, 12, 1, 0, 0).toISOString();
+  const weekendSleepIn = inferSleepTimerStatus(satBedISO, baseProfile, new Date(2026, 11, 12, 10, 0, 0));
+  assert.equal(weekendSleepIn.likelyForgotToStop, false);
+
+  // Daytime nap at 2:00 PM forgotten until 9:00 PM -> suggests 90m nap ending 3:30 PM
+  const napBedISO = new Date(2026, 11, 8, 14, 0, 0).toISOString();
+  const forgottenNap = inferSleepTimerStatus(napBedISO, baseProfile, new Date(2026, 11, 8, 21, 0, 0));
+  assert.equal(forgottenNap.likelyForgotToStop, true);
+  assert.equal(forgottenNap.reason, 'forgotten-nap');
+  assert.equal(forgottenNap.suggestedWakeHHmm, '15:30');
+  assert.equal(forgottenNap.suggestedDurationMin, 90);
+});
+
 
 

@@ -270,7 +270,21 @@ export interface SleepEvaluation {
   recommendedBedTimeHHmm?: string;
   morningLightRange?: string;
   windDownStartHHmm?: string;
+  wakeGoalHitRatePct?: number; // % of accountable workdays waking within ±15m of wake goal
+  wakeGoalHitCount?: number;
+  accountableNightsCount?: number;
+  wakeGoalToleranceMin?: number;
   latestIsWeekendOffDay?: boolean;
   weekendRestCount?: number;
   recommendations: string[];
+}
+
+export interface SleepTimerInference {
+  elapsedMin: number;
+  likelyForgotToStop: boolean;
+  reason: 'past-workday-wake' | 'long-timer' | 'forgotten-nap' | null;
+  suggestedWakeDate: Date;
+  suggestedWakeDateKey: string;
+  suggestedWakeHHmm: string;
+  suggestedDurationMin: number;
 }
