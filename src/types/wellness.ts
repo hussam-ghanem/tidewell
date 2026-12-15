@@ -253,7 +253,8 @@ export interface SleepEvaluation {
   verdict: 'on-track' | 'minor-drift' | 'needs-improvement' | 'insufficient-data';
   headline: string;
   summary: string;
-  lastNightShortfallMin: number; // >0 means slept less than target
+  lastNightShortfallMin: number; // >0 means slept less than 7.5h optimal target
+  belowMinimumMin?: number; // >0 means slept below 6h (4-cycle) minimum
   avgDurationMin: number;
   avgSleepDebtMin: number;
   bedtimeSpreadMin: number; // 2 * bedtime std-dev so +/- display equals true SD drift

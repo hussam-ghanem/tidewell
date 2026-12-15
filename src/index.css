@@ -3,14 +3,22 @@
 
 @layer base {
   :root {
-    --font-display: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
-    --font-sans: 'DM Sans', system-ui, -apple-system, sans-serif;
-    --font-mono: 'JetBrains Mono', ui-monospace, monospace;
+    --font-display: system-ui, -apple-system, 'Roboto', 'Segoe UI', sans-serif;
+    --font-sans: system-ui, -apple-system, 'Roboto', 'Segoe UI', sans-serif;
+    --font-mono: ui-monospace, 'Roboto Mono', monospace;
   }
 
   html {
     font-family: var(--font-sans);
     -webkit-tap-highlight-color: transparent;
+  }
+
+  button,
+  a,
+  input,
+  select,
+  [role='button'] {
+    touch-action: manipulation;
   }
 
   h1, h2, h3, .font-display {

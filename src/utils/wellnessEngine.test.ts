@@ -765,5 +765,47 @@ test('inferSleepTimerStatus detects forgotten wake-up taps and protects weekend 
   assert.equal(forgottenNap.suggestedDurationMin, 90);
 });
 
+test('single weekday night meeting 6h (4-cycle) minimum does not trigger false shortfall alert', () => {
+  const fiveAmProfile: UserProfile = {
+    ...baseProfile,
+    wakeTime: '05:00',
+    sleepGoalHours: 7.5,
+  };
+  // Slept 22:14 -> 05:00 = 6h 46m (406m): 44m below 7h30m optimal, but 46m above 6h minimum
+  const dec14 = computeSleepInterval('22:14', '05:00', '2026-12-14');
+  const metMinimumSessions: SleepSession[] = [
+    {
+      id: 'dec14',
+      ...dec14,
+      quality: 'rested',
+      goalDurationMinAtLog: 450,
+      goalWakeTimeAtLog: '05:00',
+      updatedAt: dec14.wakeTimeISO,
+    },
+  ];
+  const minEval = evaluateSleepHealth(metMinimumSessions, fiveAmProfile);
+  assert.equal(minEval.belowMinimumMin, 0);
+  assert.equal(minEval.lastNightShortfallMin, 44);
+  assert.equal(minEval.wakeAlignmentStatus, 'on-target');
+  assert.equal(minEval.verdict, 'on-track');
+  assert.equal(minEval.headline.includes('less'), false);
 
+  // Slept 23:45 -> 05:00 = 5h 15m (315m): 45m under 6h minimum -> flags shortfall warning
+  const shortDec14 = computeSleepInterval('23:45', '05:00', '2026-12-14');
+  const underMinEval = evaluateSleepHealth(
+    [
+      {
+        id: 'dec14-short',
+        ...shortDec14,
+        quality: 'fair',
+        goalDurationMinAtLog: 450,
+        goalWakeTimeAtLog: '05:00',
+        updatedAt: shortDec14.wakeTimeISO,
+      },
+    ],
+    fiveAmProfile
+  );
+  assert.equal(underMinEval.belowMinimumMin, 45);
+  assert.equal(underMinEval.verdict, 'needs-improvement');
+});
 

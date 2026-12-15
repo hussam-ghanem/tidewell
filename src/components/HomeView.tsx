@@ -427,8 +427,10 @@ export const HomeView: React.FC<HomeViewProps> = ({onNavigate, onOpenSettings}) 
 
           <div className="flex items-center justify-between gap-2 pt-2 border-t border-white/15 text-xs">
             <span className="text-indigo-100/90 truncate">
-              {sleepEval.lastNightShortfallMin >= 30 && !snapshot.activeSleepStartISO
-                ? `${formatDuration(sleepEval.lastNightShortfallMin)} shortfall`
+              {((sleepEval.belowMinimumMin ?? 0) >= 15 ||
+                (sleepEval.avgSleepDebtMin >= 45 && sleepEval.lastNightShortfallMin >= 30)) &&
+              !snapshot.activeSleepStartISO
+                ? `${formatDuration(sleepEval.belowMinimumMin && sleepEval.belowMinimumMin >= 15 ? sleepEval.belowMinimumMin : sleepEval.lastNightShortfallMin)} shortfall`
                 : (sleepEval.wakeAlignmentStatus === 'late' || sleepEval.wakeAlignmentStatus === 'slightly-late') &&
                     !snapshot.activeSleepStartISO &&
                     typeof sleepEval.avgWakeShiftMin === 'number'

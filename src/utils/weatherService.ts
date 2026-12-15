@@ -10,6 +10,20 @@ export interface GeocodingResult {
   longitude: number;
 }
 
+async function fetchWithTimeout(
+  url: string,
+  options?: RequestInit,
+  timeoutMs = 5000
+): Promise<Response> {
+  const controller = new AbortController();
+  const id = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, {...options, signal: controller.signal});
+  } finally {
+    clearTimeout(id);
+  }
+}
+
 export async function searchLocations(query: string): Promise<GeocodingResult[]> {
   const trimmed = query.trim();
   if (trimmed.length < 2) return [];
@@ -24,7 +38,7 @@ export async function searchLocations(query: string): Promise<GeocodingResult[]>
   const url = `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(
     cityPart
   )}&count=12&language=en&format=json`;
-  const res = await fetch(url);
+  const res = await fetchWithTimeout(url);
   if (!res.ok) throw new Error('Location search failed');
   const data = (await res.json()) as {results?: GeocodingResult[]};
   const results = data.results ?? [];
@@ -48,7 +62,7 @@ export async function reverseLookupLocationName(
 ): Promise<{name: string; country: string; admin1?: string}> {
   try {
     const url = `https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=${lat}&longitude=${lon}&localityLanguage=en`;
-    const res = await fetch(url);
+    const res = await fetchWithTimeout(url);
     if (res.ok) {
       const data = (await res.json()) as {
         city?: string;
@@ -71,7 +85,7 @@ export async function reverseLookupLocationName(
 
   try {
     const url = `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${lat}&lon=${lon}`;
-    const res = await fetch(url, {headers: {'Accept-Language': 'en'}});
+    const res = await fetchWithTimeout(url, {headers: {'Accept-Language': 'en'}});
     if (res.ok) {
       const data = (await res.json()) as {
         address?: {
@@ -131,7 +145,7 @@ export async function fetchDynamicWeather(
 ): Promise<WeatherCache> {
   const url = `https://api.open-meteo.com/v1/forecast?latitude=${location.latitude}&longitude=${location.longitude}&current=temperature_2m,apparent_temperature,weather_code&hourly=temperature_2m,apparent_temperature&forecast_days=1&timezone=auto`;
 
-  const res = await fetch(url);
+  const res = await fetchWithTimeout(url);
   if (!res.ok) throw new Error('Unable to fetch local weather');
 
   const data = (await res.json()) as {

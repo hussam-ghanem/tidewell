@@ -311,18 +311,20 @@ export const SleepView: React.FC<{
             ) : (
               <div>
                 <h2 className="text-2xl sm:text-3xl font-bold tracking-tight">
-                  {sleepEval.lastNightShortfallMin >= 30
-                    ? `You slept ${formatDuration(sleepEval.lastNightShortfallMin)} less last night`
-                    : sleepEval.verdict !== 'on-track' && sleepEval.verdict !== 'insufficient-data'
-                      ? sleepEval.headline
-                      : todaySummary
-                        ? `Today's rest: ${formatDuration(todaySummary.totalDurationMin)}${todaySummary.sessions.length > 1 ? ` (${todaySummary.sessions.length} sleeps)` : !todaySummary.hasMainSleep ? ' · Day sleep' : ''}`
-                        : learnedSleep.hasEnoughData
-                          ? `Averaging ${formatDuration(learnedSleep.avgDurationMin)} per night`
-                          : 'Ready to track tonight or a nap'}
+                  {(sleepEval.belowMinimumMin ?? 0) >= 15
+                    ? `You slept ${formatDuration(sleepEval.belowMinimumMin ?? 0)} below 6h minimum`
+                    : sleepEval.avgSleepDebtMin >= 45 && sleepEval.lastNightShortfallMin >= 30
+                      ? `You slept ${formatDuration(sleepEval.lastNightShortfallMin)} less last night`
+                      : sleepEval.verdict !== 'on-track' && sleepEval.verdict !== 'insufficient-data'
+                        ? sleepEval.headline
+                        : todaySummary
+                          ? `Today's rest: ${formatDuration(todaySummary.totalDurationMin)}${todaySummary.sessions.length > 1 ? ` (${todaySummary.sessions.length} sleeps)` : !todaySummary.hasMainSleep ? ' · Day sleep' : ''}`
+                          : learnedSleep.hasEnoughData
+                            ? `Averaging ${formatDuration(learnedSleep.avgDurationMin)} per night`
+                            : 'Ready to track tonight or a nap'}
                 </h2>
                 <p className="text-sm text-indigo-100 mt-1">
-                  {todaySummary && (sleepEval.lastNightShortfallMin >= 30 || sleepEval.verdict === 'needs-improvement')
+                  {todaySummary && ((sleepEval.belowMinimumMin ?? 0) >= 15 || sleepEval.verdict === 'needs-improvement')
                     ? `Today's logged total: ${formatDuration(todaySummary.totalDurationMin)} · `
                     : ''}
                   {sleepEval.recoveryNudgeMin && sleepEval.recoveryNudgeMin > 0
@@ -532,7 +534,7 @@ export const SleepView: React.FC<{
           </section>
 
           {/* Sleep Evaluation & Improvement Verdict */}
-          <section className="rounded-[24px] bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-6 shadow-sm">
+          <section className="rounded-[24px] bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-5 sm:p-6 shadow-sm space-y-4">
             <div className="flex items-start gap-3">
               {sleepEval.verdict === 'on-track' ? (
                 <CheckCircle2 className="w-5 h-5 text-emerald-500 shrink-0 mt-0.5" />
@@ -541,7 +543,7 @@ export const SleepView: React.FC<{
               ) : (
                 <Moon className="w-5 h-5 text-indigo-500 shrink-0 mt-0.5" />
               )}
-              <div className="flex-1">
+              <div className="flex-1 min-w-0">
                 <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">
                   Should You Improve?
                 </span>
@@ -551,111 +553,127 @@ export const SleepView: React.FC<{
                 <p className="mt-1 text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
                   {sleepEval.summary}
                 </p>
-
-                {sleepEval.verdict !== 'insufficient-data' && (
-                  <div className="mt-4 pt-4 border-t border-slate-100 dark:border-slate-800 grid grid-cols-2 sm:grid-cols-4 gap-3">
-                    <div>
-                      <span className="text-[11px] text-slate-500 dark:text-slate-400 block">
-                        7-Day Avg
-                      </span>
-                      <span className="font-mono-tabular text-base font-bold text-slate-900 dark:text-white">
-                        {formatDuration(sleepEval.avgDurationMin)}
-                      </span>
-                    </div>
-                    <div>
-                      <span className="text-[11px] text-slate-500 dark:text-slate-400 block">
-                        Bedtime Drift
-                      </span>
-                      <span className="font-mono-tabular text-base font-bold text-slate-900 dark:text-white">
-                        ±{formatDuration(sleepEval.bedtimeSpreadMin / 2)}
-                      </span>
-                      {sleepEval.bedtimeDriftDirection && sleepEval.bedtimeDriftDirection !== 'steady' && (
-                        <span className="block text-[10px] font-medium text-amber-600 dark:text-amber-400 capitalize">
-                          {sleepEval.bedtimeDriftDirection === 'irregular'
-                            ? 'Irregular timing'
-                            : `Shifted ${sleepEval.bedtimeDriftDirection}`}
-                        </span>
-                      )}
-                    </div>
-                    <div>
-                      <span className="text-[11px] text-slate-500 dark:text-slate-400 block">
-                        Wake vs Goal
-                      </span>
-                      <span
-                        className={`font-mono-tabular text-base font-bold ${
-                          sleepEval.wakeAlignmentStatus === 'late'
-                            ? 'text-rose-600 dark:text-rose-400'
-                            : sleepEval.wakeAlignmentStatus === 'slightly-late'
-                              ? 'text-amber-600 dark:text-amber-400'
-                              : 'text-slate-900 dark:text-white'
-                        }`}
-                      >
-                        {typeof sleepEval.avgWakeShiftMin === 'number' && Math.abs(sleepEval.avgWakeShiftMin) >= 15
-                          ? `${sleepEval.avgWakeShiftMin > 0 ? '+' : '-'}${formatDuration(Math.abs(sleepEval.avgWakeShiftMin))}`
-                          : 'On target'}
-                      </span>
-                      <span className="block text-[10px] text-slate-500 dark:text-slate-400">
-                        {typeof sleepEval.wakeGoalHitRatePct === 'number' && (sleepEval.accountableNightsCount ?? 0) > 0
-                          ? `${sleepEval.wakeGoalHitRatePct}% within ±${sleepEval.wakeGoalToleranceMin ?? 15}m`
-                          : sleepEval.evaluatedWakeGoalHHmm &&
-                              sleepEval.evaluatedWakeGoalHHmm !== snapshot.profile.wakeTime
-                            ? `Logged vs ${formatTimeShort(sleepEval.evaluatedWakeGoalHHmm)}`
-                            : `Goal ${formatTimeShort(snapshot.profile.wakeTime)}`}
-                      </span>
-                    </div>
-                    <div>
-                      <span className="text-[11px] text-slate-500 dark:text-slate-400 block">
-                        Regularity
-                      </span>
-                      <span className="font-mono-tabular text-base font-bold text-slate-900 dark:text-white">
-                        {sleepEval.regularityScore}%
-                      </span>
-                      <span className="block text-[10px] text-slate-500 dark:text-slate-400">
-                        {sleepEval.targetHitRatePct}% goal hit
-                      </span>
-                    </div>
-                  </div>
-                )}
-
-                {sleepEval.morningLightRange && sleepEval.windDownStartHHmm && (
-                  <div className="mt-4 grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                    <div className="rounded-xl bg-amber-50/70 dark:bg-amber-950/25 border border-amber-200/70 dark:border-amber-900/50 px-3 py-2 flex items-center gap-2.5 text-xs">
-                      <Sun className="w-4 h-4 text-amber-500 shrink-0" />
-                      <div>
-                        <span className="font-semibold text-slate-900 dark:text-white block">
-                          Morning Light Anchor
-                        </span>
-                        <span className="font-mono-tabular text-slate-600 dark:text-slate-300">
-                          {sleepEval.morningLightRange}
-                        </span>
-                      </div>
-                    </div>
-                    <div className="rounded-xl bg-indigo-50/70 dark:bg-indigo-950/30 border border-indigo-200/70 dark:border-indigo-900/50 px-3 py-2 flex items-center gap-2.5 text-xs">
-                      <Clock className="w-4 h-4 text-indigo-500 shrink-0" />
-                      <div>
-                        <span className="font-semibold text-slate-900 dark:text-white block">
-                          Dim Lights &amp; Wind-Down
-                        </span>
-                        <span className="font-mono-tabular text-slate-600 dark:text-slate-300">
-                          Start around {formatTimeShort(sleepEval.windDownStartHHmm)}
-                        </span>
-                      </div>
-                    </div>
-                  </div>
-                )}
-
-                <ul className="mt-4 space-y-1.5 text-xs text-slate-600 dark:text-slate-300">
-                  {sleepEval.recommendations.map((rec, i) => (
-                    <li key={i} className="flex items-start gap-2">
-                      <span aria-hidden="true" className="font-bold text-indigo-500">
-                        ·
-                      </span>
-                      <span>{rec}</span>
-                    </li>
-                  ))}
-                </ul>
               </div>
             </div>
+
+            {sleepEval.verdict !== 'insufficient-data' && (
+              <div className="pt-4 border-t border-slate-100 dark:border-slate-800 grid grid-cols-2 sm:grid-cols-4 gap-3">
+                <div className="rounded-2xl border border-slate-200/80 dark:border-slate-700/70 bg-slate-50/85 dark:bg-slate-800/45 p-3.5 sm:p-4 flex flex-col justify-between min-h-[108px]">
+                  <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                    7-Day Avg
+                  </span>
+                  <span className="font-mono-tabular text-lg sm:text-xl font-bold text-slate-900 dark:text-white my-1 whitespace-nowrap">
+                    {formatDuration(sleepEval.avgDurationMin)}
+                  </span>
+                  <span className="text-[10px] text-slate-500 dark:text-slate-400">
+                    {sleepEval.avgDurationMin >= 450
+                      ? '7.5h+ optimal'
+                      : sleepEval.avgDurationMin >= 360
+                        ? '6h+ minimum met'
+                        : 'Below 6h min'}
+                  </span>
+                </div>
+
+                <div className="rounded-2xl border border-slate-200/80 dark:border-slate-700/70 bg-slate-50/85 dark:bg-slate-800/45 p-3.5 sm:p-4 flex flex-col justify-between min-h-[108px]">
+                  <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                    Bedtime Drift
+                  </span>
+                  <span className="font-mono-tabular text-lg sm:text-xl font-bold text-slate-900 dark:text-white my-1 whitespace-nowrap">
+                    ±{formatDuration(sleepEval.bedtimeSpreadMin / 2)}
+                  </span>
+                  <span
+                    className={`text-[10px] font-medium ${
+                      sleepEval.bedtimeDriftDirection && sleepEval.bedtimeDriftDirection !== 'steady'
+                        ? 'text-amber-600 dark:text-amber-400'
+                        : 'text-slate-500 dark:text-slate-400'
+                    }`}
+                  >
+                    {sleepEval.bedtimeDriftDirection && sleepEval.bedtimeDriftDirection !== 'steady'
+                      ? sleepEval.bedtimeDriftDirection === 'irregular'
+                        ? 'Irregular timing'
+                        : `Shifted ${sleepEval.bedtimeDriftDirection}`
+                      : 'Steady bedtime'}
+                  </span>
+                </div>
+
+                <div className="rounded-2xl border border-slate-200/80 dark:border-slate-700/70 bg-slate-50/85 dark:bg-slate-800/45 p-3.5 sm:p-4 flex flex-col justify-between min-h-[108px]">
+                  <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                    Wake vs Goal
+                  </span>
+                  <span
+                    className={`font-mono-tabular text-lg sm:text-xl font-bold my-1 whitespace-nowrap ${
+                      sleepEval.wakeAlignmentStatus === 'late'
+                        ? 'text-rose-600 dark:text-rose-400'
+                        : sleepEval.wakeAlignmentStatus === 'slightly-late'
+                          ? 'text-amber-600 dark:text-amber-400'
+                          : 'text-emerald-600 dark:text-emerald-400'
+                    }`}
+                  >
+                    {typeof sleepEval.avgWakeShiftMin === 'number' && Math.abs(sleepEval.avgWakeShiftMin) >= 15
+                      ? `${sleepEval.avgWakeShiftMin > 0 ? '+' : '-'}${formatDuration(Math.abs(sleepEval.avgWakeShiftMin))}`
+                      : 'On target'}
+                  </span>
+                  <span className="text-[10px] text-slate-500 dark:text-slate-400">
+                    {typeof sleepEval.wakeGoalHitRatePct === 'number' && (sleepEval.accountableNightsCount ?? 0) > 0
+                      ? `${sleepEval.wakeGoalHitRatePct}% within ±${sleepEval.wakeGoalToleranceMin ?? 15}m`
+                      : sleepEval.evaluatedWakeGoalHHmm &&
+                          sleepEval.evaluatedWakeGoalHHmm !== snapshot.profile.wakeTime
+                        ? `Logged vs ${formatTimeShort(sleepEval.evaluatedWakeGoalHHmm)}`
+                        : `Goal ${formatTimeShort(snapshot.profile.wakeTime)}`}
+                  </span>
+                </div>
+
+                <div className="rounded-2xl border border-slate-200/80 dark:border-slate-700/70 bg-slate-50/85 dark:bg-slate-800/45 p-3.5 sm:p-4 flex flex-col justify-between min-h-[108px]">
+                  <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                    Regularity
+                  </span>
+                  <span className="font-mono-tabular text-lg sm:text-xl font-bold text-slate-900 dark:text-white my-1 whitespace-nowrap">
+                    {sleepEval.regularityScore}%
+                  </span>
+                  <span className="text-[10px] text-slate-500 dark:text-slate-400">
+                    {sleepEval.targetHitRatePct}% optimal hit
+                  </span>
+                </div>
+              </div>
+            )}
+
+            {sleepEval.morningLightRange && sleepEval.windDownStartHHmm && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <div className="rounded-xl bg-amber-50/70 dark:bg-amber-950/25 border border-amber-200/70 dark:border-amber-900/50 px-3 py-2 flex items-center gap-2.5 text-xs">
+                  <Sun className="w-4 h-4 text-amber-500 shrink-0" />
+                  <div>
+                    <span className="font-semibold text-slate-900 dark:text-white block">
+                      Morning Light Anchor
+                    </span>
+                    <span className="font-mono-tabular text-slate-600 dark:text-slate-300">
+                      {sleepEval.morningLightRange}
+                    </span>
+                  </div>
+                </div>
+                <div className="rounded-xl bg-indigo-50/70 dark:bg-indigo-950/30 border border-indigo-200/70 dark:border-indigo-900/50 px-3 py-2 flex items-center gap-2.5 text-xs">
+                  <Clock className="w-4 h-4 text-indigo-500 shrink-0" />
+                  <div>
+                    <span className="font-semibold text-slate-900 dark:text-white block">
+                      Dim Lights &amp; Wind-Down
+                    </span>
+                    <span className="font-mono-tabular text-slate-600 dark:text-slate-300">
+                      Start around {formatTimeShort(sleepEval.windDownStartHHmm)}
+                    </span>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            <ul className="space-y-1.5 text-xs text-slate-600 dark:text-slate-300">
+              {sleepEval.recommendations.map((rec, i) => (
+                <li key={i} className="flex items-start gap-2">
+                  <span aria-hidden="true" className="font-bold text-indigo-500">
+                    ·
+                  </span>
+                  <span>{rec}</span>
+                </li>
+              ))}
+            </ul>
           </section>
         </div>
 
@@ -679,10 +697,18 @@ export const SleepView: React.FC<{
                     s.goalDurationMinAtLog ??
                     daySum?.mainSession.goalDurationMinAtLog ??
                     activeSleepGoalMin;
-                  const dayTotalShortfall =
+                  const minDayTarget = Math.min(360, historicalGoalMin);
+                  const belowMinDay =
                     !isNap && !isWeekend && daySum && daySum.hasMainSleep
-                      ? Math.max(0, historicalGoalMin - daySum.totalDurationMin)
+                      ? Math.max(0, minDayTarget - daySum.totalDurationMin)
                       : 0;
+                  const metMinBelowOpt =
+                    !isNap &&
+                    !isWeekend &&
+                    daySum &&
+                    daySum.hasMainSleep &&
+                    belowMinDay === 0 &&
+                    daySum.totalDurationMin < historicalGoalMin - 20;
                   return (
                     <li key={s.id} className="py-3 flex items-center justify-between gap-3">
                       <div className="min-w-0">
@@ -699,9 +725,13 @@ export const SleepView: React.FC<{
                             <span className="text-[11px] font-semibold text-indigo-600 dark:text-indigo-400">
                               · Weekend rest
                             </span>
-                          ) : dayTotalShortfall >= 30 ? (
+                          ) : belowMinDay >= 15 ? (
                             <span className="text-[11px] font-medium text-amber-600 dark:text-amber-400">
-                              · -{formatDuration(dayTotalShortfall)}
+                              · -{formatDuration(belowMinDay)} under min
+                            </span>
+                          ) : metMinBelowOpt ? (
+                            <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                              · 6h+ min met
                             </span>
                           ) : null}
                           {daySum && daySum.sessions.length > 1 && !isNap && (

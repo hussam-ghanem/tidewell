@@ -164,12 +164,7 @@ const AppShell: React.FC = () => {
 
       {/* Main Workspace */}
       <main className="flex-1 w-full max-w-6xl mx-auto px-4 sm:px-6 pt-4 pb-[calc(5.25rem+env(safe-area-inset-bottom))] md:pb-12">
-        <motion.div
-          key={activeTab}
-          initial={{opacity: 0, y: 8}}
-          animate={{opacity: 1, y: 0}}
-          transition={{duration: 0.14, ease: [0.16, 1, 0.3, 1]}}
-        >
+        <div key={activeTab}>
           {activeTab === 'home' && (
             <HomeView
               onNavigate={setActiveTab}
@@ -186,7 +181,7 @@ const AppShell: React.FC = () => {
           )}
           {activeTab === 'workouts' && <WorkoutsView />}
           {activeTab === 'stats' && <StatsView />}
-        </motion.div>
+        </div>
       </main>
 
       {/* Mobile Fixed Bottom Navigation Bar */}
