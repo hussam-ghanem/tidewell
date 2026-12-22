@@ -66,6 +66,7 @@ export function evaluateCutoffPreAlerts(params: {
   }
 
   const cutoffLabel = formatTimeShort(cutoffTimeFormatted);
+  const actualRemainingMin = Math.max(1, Math.ceil(diffMin));
   const safeRemaining = Math.max(0, Math.round(remainingMl));
   const remDisplay = mlToDisplay(safeRemaining, volumeUnit);
 
@@ -73,24 +74,24 @@ export function evaluateCutoffPreAlerts(params: {
     return {
       cycleKey,
       stage,
-      title: `Cutoff in 30 min (${cutoffLabel})`,
+      title: `Cutoff in ${actualRemainingMin} min (${cutoffLabel})`,
       body:
         safeRemaining > 0
           ? `${remDisplay} left today — good time to finish a glass before your bedtime taper.`
           : 'Daily goal reached — wrap up any final sips before your bedtime taper.',
-      toastMessage: `30 min until stop-drinking cutoff (${cutoffLabel})`,
+      toastMessage: `${actualRemainingMin} min until stop-drinking cutoff (${cutoffLabel})`,
     };
   }
 
   return {
     cycleKey,
     stage,
-    title: `5 min until fluid cutoff (${cutoffLabel})`,
+    title: `${actualRemainingMin} min until fluid cutoff (${cutoffLabel})`,
     body:
       safeRemaining > 0
         ? `${remDisplay} left today — have one last small sip now, then rest easy.`
         : 'Daily goal is complete — wind down fluids now for deeper uninterrupted sleep.',
-    toastMessage: `5 min until stop-drinking cutoff (${cutoffLabel})`,
+    toastMessage: `${actualRemainingMin} min until stop-drinking cutoff (${cutoffLabel})`,
   };
 }
 

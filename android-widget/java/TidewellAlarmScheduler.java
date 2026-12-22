@@ -17,11 +17,18 @@ public final class TidewellAlarmScheduler {
     public static final String ACTION_CUTOFF_PRE_30 = "com.tidewell.app.ACTION_CUTOFF_PRE_30";
     public static final String ACTION_CUTOFF_PRE_5 = "com.tidewell.app.ACTION_CUTOFF_PRE_5";
     public static final String ACTION_CUTOFF_WINDOW_SYNC = "com.tidewell.app.ACTION_CUTOFF_WINDOW_SYNC";
+    public static final String ACTION_WORKOUT_REMINDER_1 = "com.tidewell.app.ACTION_WORKOUT_REMINDER_1";
+    public static final String ACTION_WORKOUT_REMINDER_2 = "com.tidewell.app.ACTION_WORKOUT_REMINDER_2";
+
+    public static final String EXTRA_SCHEDULED_AT_MS = "extra_scheduled_at_ms";
+    public static final String EXTRA_CUTOFF_TARGET_MS = "extra_cutoff_target_ms";
 
     private static final int REQ_HYDRATION = 7001;
     private static final int REQ_CUTOFF_PRE_30 = 7002;
     private static final int REQ_CUTOFF_PRE_5 = 7003;
     private static final int REQ_CUTOFF_SYNC = 7004;
+    private static final int REQ_WORKOUT_1 = 7005;
+    private static final int REQ_WORKOUT_2 = 7006;
 
     static final String KEY_PUSH_ENABLED = "push_notifications_enabled";
     static final String KEY_REMINDERS_ENABLED = "reminders_enabled";
@@ -42,6 +49,15 @@ public final class TidewellAlarmScheduler {
     static final String KEY_BED_MM = "bed_mm";
     static final String KEY_LAST_PRE30_CYCLE = "last_cutoff_pre30_cycle";
     static final String KEY_LAST_PRE5_CYCLE = "last_cutoff_pre5_cycle";
+    static final String KEY_WORKOUT_ENABLED = "workout_reminder_enabled";
+    static final String KEY_WORKOUT_TWICE = "workout_reminder_twice";
+    static final String KEY_WORKOUT_HH_1 = "workout_hh_1";
+    static final String KEY_WORKOUT_MM_1 = "workout_mm_1";
+    static final String KEY_WORKOUT_HH_2 = "workout_hh_2";
+    static final String KEY_WORKOUT_MM_2 = "workout_mm_2";
+    static final String KEY_LAST_WORKOUT_DATE = "last_workout_date_key";
+    static final String KEY_LAST_WORKOUT_SLOT1_DATE = "last_workout_slot1_date";
+    static final String KEY_LAST_WORKOUT_SLOT2_DATE = "last_workout_slot2_date";
 
     private TidewellAlarmScheduler() {}
 
@@ -93,6 +109,61 @@ public final class TidewellAlarmScheduler {
             int bedMin
     ) {
         SharedPreferences p = prefs(context);
+        updateScheduleAndReschedule(
+                context,
+                pushEnabled,
+                remindersEnabled,
+                cutoffEnabled,
+                intervalMin,
+                respectSleepHours,
+                soundEnabled,
+                pausedUntilMs,
+                nextReminderDueMs,
+                cutoffHour,
+                cutoffMin,
+                cutoffBeforeBedMin,
+                cutoffTimeLabel,
+                wakeHour,
+                wakeMin,
+                bedHour,
+                bedMin,
+                p.getBoolean(KEY_WORKOUT_ENABLED, false),
+                p.getBoolean(KEY_WORKOUT_TWICE, false),
+                p.getInt(KEY_WORKOUT_HH_1, 17),
+                p.getInt(KEY_WORKOUT_MM_1, 0),
+                p.getInt(KEY_WORKOUT_HH_2, 19),
+                p.getInt(KEY_WORKOUT_MM_2, 30),
+                p.getString(KEY_LAST_WORKOUT_DATE, "")
+        );
+    }
+
+    public static synchronized void updateScheduleAndReschedule(
+            Context context,
+            boolean pushEnabled,
+            boolean remindersEnabled,
+            boolean cutoffEnabled,
+            int intervalMin,
+            boolean respectSleepHours,
+            boolean soundEnabled,
+            long pausedUntilMs,
+            long nextReminderDueMs,
+            int cutoffHour,
+            int cutoffMin,
+            int cutoffBeforeBedMin,
+            String cutoffTimeLabel,
+            int wakeHour,
+            int wakeMin,
+            int bedHour,
+            int bedMin,
+            boolean workoutReminderEnabled,
+            boolean workoutReminderTwice,
+            int workoutHour1,
+            int workoutMin1,
+            int workoutHour2,
+            int workoutMin2,
+            String lastWorkoutDateKey
+    ) {
+        SharedPreferences p = prefs(context);
         long nowMs = System.currentTimeMillis();
         int safeInterval = Math.max(5, Math.min(360, intervalMin));
         long existingDue = p.getLong(KEY_NEXT_REMINDER_DUE_MS, 0L);
@@ -124,6 +195,13 @@ public final class TidewellAlarmScheduler {
                 .putInt(KEY_WAKE_MM, clampMinute(wakeMin))
                 .putInt(KEY_BED_HH, clampHour(bedHour))
                 .putInt(KEY_BED_MM, clampMinute(bedMin))
+                .putBoolean(KEY_WORKOUT_ENABLED, workoutReminderEnabled)
+                .putBoolean(KEY_WORKOUT_TWICE, workoutReminderTwice)
+                .putInt(KEY_WORKOUT_HH_1, clampHour(workoutHour1))
+                .putInt(KEY_WORKOUT_MM_1, clampMinute(workoutMin1))
+                .putInt(KEY_WORKOUT_HH_2, clampHour(workoutHour2))
+                .putInt(KEY_WORKOUT_MM_2, clampMinute(workoutMin2))
+                .putString(KEY_LAST_WORKOUT_DATE, lastWorkoutDateKey != null ? lastWorkoutDateKey : "")
                 .commit();
 
         rescheduleAll(context);
@@ -177,7 +255,7 @@ public final class TidewellAlarmScheduler {
             if (storedDueMs != triggerAt) {
                 p.edit().putLong(KEY_NEXT_REMINDER_DUE_MS, triggerAt).commit();
             }
-            scheduleAlarm(context, REQ_HYDRATION, ACTION_HYDRATION_REMINDER, triggerAt);
+            scheduleAlarm(context, REQ_HYDRATION, ACTION_HYDRATION_REMINDER, triggerAt, 0L);
         } else {
             cancelAlarm(context, REQ_HYDRATION, ACTION_HYDRATION_REMINDER);
         }
@@ -187,9 +265,11 @@ public final class TidewellAlarmScheduler {
         int cutoffMM = p.getInt(KEY_CUTOFF_MM, 0);
         if (pushEnabled && cutoffEnabled) {
             long pre30At = nextDailyTimestampWithOffsetMs(cutoffHH, cutoffMM, -30, nowMs + 30_000L);
+            long pre30CutoffTarget = pre30At + 30L * 60_000L;
             long pre5At = nextDailyTimestampWithOffsetMs(cutoffHH, cutoffMM, -5, nowMs + 30_000L);
-            scheduleAlarm(context, REQ_CUTOFF_PRE_30, ACTION_CUTOFF_PRE_30, pre30At);
-            scheduleAlarm(context, REQ_CUTOFF_PRE_5, ACTION_CUTOFF_PRE_5, pre5At);
+            long pre5CutoffTarget = pre5At + 5L * 60_000L;
+            scheduleAlarm(context, REQ_CUTOFF_PRE_30, ACTION_CUTOFF_PRE_30, pre30At, pre30CutoffTarget);
+            scheduleAlarm(context, REQ_CUTOFF_PRE_5, ACTION_CUTOFF_PRE_5, pre5At, pre5CutoffTarget);
         } else {
             cancelAlarm(context, REQ_CUTOFF_PRE_30, ACTION_CUTOFF_PRE_30);
             cancelAlarm(context, REQ_CUTOFF_PRE_5, ACTION_CUTOFF_PRE_5);
@@ -197,7 +277,45 @@ public final class TidewellAlarmScheduler {
 
         // Always keep widget cutoff active status in sync right when cutoff window opens (no notification)
         long syncAt = nextDailyTimestampWithOffsetMs(cutoffHH, cutoffMM, 0, nowMs + 30_000L);
-        scheduleAlarm(context, REQ_CUTOFF_SYNC, ACTION_CUTOFF_WINDOW_SYNC, syncAt);
+        scheduleAlarm(context, REQ_CUTOFF_SYNC, ACTION_CUTOFF_WINDOW_SYNC, syncAt, syncAt);
+
+        // 3. Schedule Workout Reminders (1x or 2x/day) — automatically skip remaining reminders today if already worked out
+        boolean workoutEnabled = p.getBoolean(KEY_WORKOUT_ENABLED, false);
+        if (pushEnabled && workoutEnabled) {
+            String todayKey = TidewellWidgetStore.todayDateKey();
+            String lastWorkoutKey = p.getString(KEY_LAST_WORKOUT_DATE, "");
+            boolean workedOutToday = todayKey.equals(lastWorkoutKey);
+
+            long workoutAfterMs = workedOutToday ? startOfTomorrowMs(nowMs) : nowMs + 30_000L;
+            int wHH1 = p.getInt(KEY_WORKOUT_HH_1, 17);
+            int wMM1 = p.getInt(KEY_WORKOUT_MM_1, 0);
+            long wAt1 = nextDailyTimestampWithOffsetMs(wHH1, wMM1, 0, workoutAfterMs);
+            scheduleAlarm(context, REQ_WORKOUT_1, ACTION_WORKOUT_REMINDER_1, wAt1, 0L);
+
+            boolean workoutTwice = p.getBoolean(KEY_WORKOUT_TWICE, false);
+            int wHH2 = p.getInt(KEY_WORKOUT_HH_2, 19);
+            int wMM2 = p.getInt(KEY_WORKOUT_MM_2, 30);
+            if (workoutTwice && (wHH1 != wHH2 || wMM1 != wMM2)) {
+                long wAt2 = nextDailyTimestampWithOffsetMs(wHH2, wMM2, 0, workoutAfterMs);
+                scheduleAlarm(context, REQ_WORKOUT_2, ACTION_WORKOUT_REMINDER_2, wAt2, 0L);
+            } else {
+                cancelAlarm(context, REQ_WORKOUT_2, ACTION_WORKOUT_REMINDER_2);
+            }
+        } else {
+            cancelAlarm(context, REQ_WORKOUT_1, ACTION_WORKOUT_REMINDER_1);
+            cancelAlarm(context, REQ_WORKOUT_2, ACTION_WORKOUT_REMINDER_2);
+        }
+    }
+
+    private static long startOfTomorrowMs(long nowMs) {
+        Calendar cal = Calendar.getInstance();
+        cal.setTimeInMillis(nowMs);
+        cal.add(Calendar.DAY_OF_YEAR, 1);
+        cal.set(Calendar.HOUR_OF_DAY, 0);
+        cal.set(Calendar.MINUTE, 0);
+        cal.set(Calendar.SECOND, 0);
+        cal.set(Calendar.MILLISECOND, 0);
+        return cal.getTimeInMillis();
     }
 
     public static long nextDailyTimestampMs(int hour24, int minute, long afterMs) {
@@ -261,20 +379,38 @@ public final class TidewellAlarmScheduler {
         return nowMin >= cutoffTotal || nowMin < bedTotal;
     }
 
-    private static PendingIntent alarmPendingIntent(Context context, int requestCode, String action) {
+    private static PendingIntent alarmPendingIntent(
+            Context context,
+            int requestCode,
+            String action,
+            long scheduledAtMs,
+            long cutoffTargetMs
+    ) {
         Intent intent = new Intent(context, TidewellNotificationReceiver.class);
         intent.setAction(action);
         intent.addFlags(Intent.FLAG_RECEIVER_FOREGROUND | Intent.FLAG_INCLUDE_STOPPED_PACKAGES);
+        if (scheduledAtMs > 0L) {
+            intent.putExtra(EXTRA_SCHEDULED_AT_MS, scheduledAtMs);
+        }
+        if (cutoffTargetMs > 0L) {
+            intent.putExtra(EXTRA_CUTOFF_TARGET_MS, cutoffTargetMs);
+        }
         int flags = Build.VERSION.SDK_INT >= Build.VERSION_CODES.M
                 ? PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
                 : PendingIntent.FLAG_UPDATE_CURRENT;
         return PendingIntent.getBroadcast(context, requestCode, intent, flags);
     }
 
-    private static void scheduleAlarm(Context context, int requestCode, String action, long triggerAtMs) {
+    private static void scheduleAlarm(
+            Context context,
+            int requestCode,
+            String action,
+            long triggerAtMs,
+            long cutoffTargetMs
+    ) {
         AlarmManager am = (AlarmManager) context.getSystemService(Context.ALARM_SERVICE);
         if (am == null) return;
-        PendingIntent pi = alarmPendingIntent(context, requestCode, action);
+        PendingIntent pi = alarmPendingIntent(context, requestCode, action, triggerAtMs, cutoffTargetMs);
 
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -300,7 +436,7 @@ public final class TidewellAlarmScheduler {
     private static void cancelAlarm(Context context, int requestCode, String action) {
         AlarmManager am = (AlarmManager) context.getSystemService(Context.ALARM_SERVICE);
         if (am == null) return;
-        PendingIntent pi = alarmPendingIntent(context, requestCode, action);
+        PendingIntent pi = alarmPendingIntent(context, requestCode, action, 0L, 0L);
         am.cancel(pi);
     }
 

@@ -58,6 +58,11 @@ import {
   readCutoffNotifLedger,
   recordCutoffNotifSent,
 } from '../utils/cutoffNotifications';
+import {
+  evaluateWorkoutReminder,
+  readWorkoutNotifLedger,
+  recordWorkoutNotifSent,
+} from '../utils/workoutNotifications';
 
 interface ToastState {
   id: string;
@@ -789,13 +794,66 @@ export const WellnessProvider: React.FC<{children: React.ReactNode}> = ({childre
     showToast,
   ]);
 
-  // Sync native Android AlarmManager schedules for background reminders & bedtime cutoff outside the app (debounced)
+  // Smart Workout Reminders (1x or 2x/day; auto-stops completely once a workout is logged today)
+  useEffect(() => {
+    const r = snapshot.reminders;
+    const ledger = readWorkoutNotifLedger();
+    const trigger = evaluateWorkoutReminder({
+      enabled: Boolean(r.workoutReminderEnabled),
+      frequency: r.workoutReminderFrequency ?? 'once',
+      primaryTimeHHmm: r.workoutReminderTime ?? '17:00',
+      secondTimeHHmm: r.workoutReminderSecondTime ?? '19:30',
+      workedOutToday: todayWorkouts.length > 0,
+      isQuietHours: cutoffStatus.isSleepingHours || cutoffStatus.isCutoffActive,
+      now,
+      ledger,
+    });
+    if (!trigger) return;
+
+    recordWorkoutNotifSent(trigger.dateKey, trigger.slot);
+
+    if (r.soundEnabled) {
+      playReminderSound({
+        soundId: r.soundId,
+        volume: r.soundVolume,
+        customSoundDataUrl: r.customSoundDataUrl,
+        variant: 'reminder',
+      });
+    }
+    if (typeof navigator !== 'undefined' && 'vibrate' in navigator) {
+      navigator.vibrate?.([90, 50, 90]);
+    }
+    showToast(trigger.toastMessage);
+
+    if (r.browserNotificationsEnabled && !isNativeAndroidApp()) {
+      sendBrowserNotification(trigger.title, trigger.body);
+    }
+  }, [
+    now,
+    snapshot.reminders.workoutReminderEnabled,
+    snapshot.reminders.workoutReminderFrequency,
+    snapshot.reminders.workoutReminderTime,
+    snapshot.reminders.workoutReminderSecondTime,
+    snapshot.reminders.soundEnabled,
+    snapshot.reminders.soundId,
+    snapshot.reminders.soundVolume,
+    snapshot.reminders.customSoundDataUrl,
+    snapshot.reminders.browserNotificationsEnabled,
+    todayWorkouts.length,
+    cutoffStatus.isSleepingHours,
+    cutoffStatus.isCutoffActive,
+    showToast,
+  ]);
+
+  // Sync native Android AlarmManager schedules for background reminders, workout nudges & bedtime cutoff (debounced)
   useEffect(() => {
     if (!widgetDrainReady || !isNativeAndroidApp()) return;
     const r = snapshot.reminders;
     const [cutH, cutM] = cutoffStatus.cutoffTimeFormatted.split(':').map((n) => parseInt(n, 10));
     const [wakeH, wakeM] = snapshot.profile.wakeTime.split(':').map((n) => parseInt(n, 10));
     const [bedH, bedM] = cutoffStatus.effectiveBedTimeHHmm.split(':').map((n) => parseInt(n, 10));
+    const [wH1, wM1] = (r.workoutReminderTime ?? '17:00').split(':').map((n) => parseInt(n, 10));
+    const [wH2, wM2] = (r.workoutReminderSecondTime ?? '19:30').split(':').map((n) => parseInt(n, 10));
 
     const lastActivityMs = Math.max(
       lastHydrationLog ? new Date(lastHydrationLog.timestamp).getTime() : 0,
@@ -823,6 +881,13 @@ export const WellnessProvider: React.FC<{children: React.ReactNode}> = ({childre
       wakeMin: Number.isFinite(wakeM) ? wakeM : 0,
       bedHour: Number.isFinite(bedH) ? bedH : 23,
       bedMin: Number.isFinite(bedM) ? bedM : 0,
+      workoutReminderEnabled: Boolean(r.workoutReminderEnabled),
+      workoutReminderTwice: (r.workoutReminderFrequency ?? 'once') === 'twice',
+      workoutHour1: Number.isFinite(wH1) ? wH1 : 17,
+      workoutMin1: Number.isFinite(wM1) ? wM1 : 0,
+      workoutHour2: Number.isFinite(wH2) ? wH2 : 19,
+      workoutMin2: Number.isFinite(wM2) ? wM2 : 30,
+      lastWorkoutDateKey: todayWorkouts.length > 0 ? todayKey : '',
     };
 
     const sig = JSON.stringify({
@@ -842,6 +907,10 @@ export const WellnessProvider: React.FC<{children: React.ReactNode}> = ({childre
     snapshot.reminders.soundEnabled,
     snapshot.reminders.pausedUntilISO,
     snapshot.reminders.lastReminderSentAt,
+    snapshot.reminders.workoutReminderEnabled,
+    snapshot.reminders.workoutReminderFrequency,
+    snapshot.reminders.workoutReminderTime,
+    snapshot.reminders.workoutReminderSecondTime,
     snapshot.profile.wakeTime,
     snapshot.profile.preSleepCutoffMin,
     cutoffStatus.cutoffTimeFormatted,
@@ -850,6 +919,8 @@ export const WellnessProvider: React.FC<{children: React.ReactNode}> = ({childre
     lastHydrationLog,
     todayIntakeMl,
     totalGoalMl,
+    todayWorkouts.length,
+    todayKey,
   ]);
 
   const sleepEval = useMemo(

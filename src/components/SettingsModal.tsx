@@ -1341,6 +1341,104 @@ export const SettingsModal: React.FC<{
                 </div>
               </section>
 
+              {/* Daily Workout Reminders Card */}
+              <section className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-4 sm:p-5 space-y-3.5">
+                <label className="flex items-center justify-between cursor-pointer gap-3">
+                  <div>
+                    <span className="text-sm font-bold text-slate-900 dark:text-white block">
+                      Daily Workout Reminder
+                    </span>
+                    <span className="text-xs text-slate-500 dark:text-slate-400">
+                      Automatically stops for the day once you log a workout
+                    </span>
+                  </div>
+                  <input
+                    type="checkbox"
+                    aria-label="Enable daily workout reminder"
+                    checked={Boolean(snapshot.reminders.workoutReminderEnabled)}
+                    onChange={(e) =>
+                      updateReminders({workoutReminderEnabled: e.target.checked})
+                    }
+                    className="h-5 w-5 rounded text-emerald-600 shrink-0"
+                  />
+                </label>
+
+                <div className="pt-3 border-t border-slate-100 dark:border-slate-800 space-y-3">
+                  <div>
+                    <span className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1.5">
+                      How often?
+                    </span>
+                    <div className="grid grid-cols-2 gap-1.5 bg-slate-100 dark:bg-slate-800 p-1 rounded-xl">
+                      {(
+                        [
+                          {id: 'once', label: 'Once a day (Recommended)'},
+                          {id: 'twice', label: 'Twice a day (+ backup)'},
+                        ] as const
+                      ).map((opt) => {
+                        const active =
+                          (snapshot.reminders.workoutReminderFrequency ?? 'once') === opt.id;
+                        return (
+                          <button
+                            type="button"
+                            key={opt.id}
+                            onClick={() =>
+                              updateReminders({workoutReminderFrequency: opt.id})
+                            }
+                            className={`py-2 px-2 rounded-lg text-[11px] font-semibold transition ${
+                              active
+                                ? 'bg-white dark:bg-slate-900 text-emerald-700 dark:text-emerald-400 shadow-xs'
+                                : 'text-slate-600 dark:text-slate-300'
+                            }`}
+                          >
+                            {opt.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1">
+                        {snapshot.reminders.workoutReminderFrequency === 'twice'
+                          ? 'First reminder time'
+                          : 'Reminder time'}
+                      </label>
+                      <input
+                        type="time"
+                        aria-label="Primary workout reminder time"
+                        value={snapshot.reminders.workoutReminderTime ?? '17:00'}
+                        onChange={(e) => {
+                          if (/^\d{2}:\d{2}$/.test(e.target.value)) {
+                            updateReminders({workoutReminderTime: e.target.value});
+                          }
+                        }}
+                        className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2 text-xs font-mono-tabular font-semibold text-slate-900 dark:text-white"
+                      />
+                    </div>
+
+                    {snapshot.reminders.workoutReminderFrequency === 'twice' && (
+                      <div>
+                        <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1">
+                          Second backup nudge
+                        </label>
+                        <input
+                          type="time"
+                          aria-label="Second workout reminder time"
+                          value={snapshot.reminders.workoutReminderSecondTime ?? '19:30'}
+                          onChange={(e) => {
+                            if (/^\d{2}:\d{2}$/.test(e.target.value)) {
+                              updateReminders({workoutReminderSecondTime: e.target.value});
+                            }
+                          }}
+                          className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2 text-xs font-mono-tabular font-semibold text-slate-900 dark:text-white"
+                        />
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </section>
+
               {/* Sound Card */}
               <section className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-4 sm:p-5 space-y-4">
                 <label className="flex items-center justify-between cursor-pointer">

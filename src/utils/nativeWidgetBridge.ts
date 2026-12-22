@@ -40,6 +40,13 @@ export interface NativeReminderSchedulePayload {
   wakeMin: number;
   bedHour: number;
   bedMin: number;
+  workoutReminderEnabled?: boolean;
+  workoutReminderTwice?: boolean;
+  workoutHour1?: number;
+  workoutMin1?: number;
+  workoutHour2?: number;
+  workoutMin2?: number;
+  lastWorkoutDateKey?: string;
 }
 
 export interface NativeNotificationDiagnostics {

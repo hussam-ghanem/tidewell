@@ -1,5 +1,5 @@
 import React, {useMemo, useState} from 'react';
-import {Check, ChevronDown, ChevronRight, Droplet, Edit3, Plus, Trash2, X} from 'lucide-react';
+import {Bell, Check, ChevronDown, ChevronRight, Droplet, Edit3, Plus, Trash2, X} from 'lucide-react';
 import {useWellness} from '../context/WellnessContext';
 import {WorkoutCategory, WorkoutSession} from '../types/wellness';
 import {
@@ -7,6 +7,7 @@ import {
   mlToDisplay,
   toDateKey,
 } from '../utils/wellnessEngine';
+import {getNextWorkoutReminderLabel} from '../utils/workoutNotifications';
 import {WORKOUT_CATEGORY_LABELS, WorkoutIcon} from './DrinkIcon';
 
 const CATEGORIES: WorkoutCategory[] = [
@@ -19,12 +20,16 @@ const CATEGORIES: WorkoutCategory[] = [
   'sports',
 ];
 
-export const WorkoutsView: React.FC = () => {
+export const WorkoutsView: React.FC<{
+  onOpenSettings?: (section?: 'profile' | 'drinks' | 'reminders' | 'backup') => void;
+}> = ({onOpenSettings}) => {
   const {
     snapshot,
+    now,
     workoutConsistency,
     saveWorkout,
     deleteWorkout,
+    updateReminders,
   } = useWellness();
 
   const unit = snapshot.profile.volumeUnit;
@@ -184,6 +189,61 @@ export const WorkoutsView: React.FC = () => {
               </button>
             )}
           </div>
+        </div>
+      </section>
+
+      {/* Workout Reminder Quick Strip */}
+      <section className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 px-4 py-3.5 shadow-sm flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-3 min-w-0">
+          <div className="w-9 h-9 rounded-xl bg-emerald-50 dark:bg-emerald-950/50 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0">
+            <Bell className="w-4 h-4" />
+          </div>
+          <div className="min-w-0">
+            <div className="text-xs font-bold text-slate-900 dark:text-white">
+              Daily Workout Reminder
+            </div>
+            <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+              {getNextWorkoutReminderLabel({
+                enabled: Boolean(snapshot.reminders.workoutReminderEnabled),
+                frequency: snapshot.reminders.workoutReminderFrequency ?? 'once',
+                primaryTimeHHmm: snapshot.reminders.workoutReminderTime ?? '17:00',
+                secondTimeHHmm: snapshot.reminders.workoutReminderSecondTime ?? '19:30',
+                workedOutToday: workoutConsistency.workedOutToday,
+                now,
+              })}
+              {snapshot.reminders.workoutReminderEnabled && !workoutConsistency.workedOutToday
+                ? ` · ${(snapshot.reminders.workoutReminderFrequency ?? 'once') === 'twice' ? '2x/day' : '1x/day'}`
+                : ''}
+            </p>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-2 shrink-0">
+          {onOpenSettings && (
+            <button
+              type="button"
+              onClick={() => onOpenSettings('reminders')}
+              className="px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 min-h-[36px]"
+            >
+              Adjust
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() =>
+              updateReminders({
+                workoutReminderEnabled: !snapshot.reminders.workoutReminderEnabled,
+              })
+            }
+            aria-pressed={Boolean(snapshot.reminders.workoutReminderEnabled)}
+            className={`px-3.5 py-1.5 rounded-xl text-xs font-semibold transition min-h-[36px] ${
+              snapshot.reminders.workoutReminderEnabled
+                ? 'bg-emerald-600 text-white hover:bg-emerald-700'
+                : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-700'
+            }`}
+          >
+            {snapshot.reminders.workoutReminderEnabled ? 'On' : 'Turn On'}
+          </button>
         </div>
       </section>
 

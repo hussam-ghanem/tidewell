@@ -18,6 +18,11 @@ import {
 import {HydrationLog, SleepSession, UserProfile} from '../types/wellness';
 import {createTrailingDebouncer} from './debouncer';
 import {CutoffNotifLedger, evaluateCutoffPreAlerts} from './cutoffNotifications';
+import {
+  evaluateWorkoutReminder,
+  getNextWorkoutReminderLabel,
+  WorkoutNotifLedger,
+} from './workoutNotifications';
 
 const baseProfile: UserProfile = {
   sex: 'male',
@@ -807,5 +812,192 @@ test('single weekday night meeting 6h (4-cycle) minimum does not trigger false s
   );
   assert.equal(underMinEval.belowMinimumMin, 45);
   assert.equal(underMinEval.verdict, 'needs-improvement');
+});
+
+test('cutoff pre-alerts show actual remaining minutes and never fire after cutoff passes', () => {
+  const cutoffDate = new Date(2026, 11, 14, 20, 30, 0);
+
+  // 29 min before cutoff -> uses actual 29 min, not hardcoded 30 min
+  const pre29 = evaluateCutoffPreAlerts({
+    cutoffEnabled: true,
+    cutoffDate,
+    cutoffTimeFormatted: '20:30',
+    now: new Date(2026, 11, 14, 20, 1, 0),
+    remainingMl: 300,
+    volumeUnit: 'ml',
+    ledger: null,
+  });
+  assert.ok(pre29);
+  assert.equal(pre29.stage, 'pre30');
+  assert.equal(pre29.title.includes('29 min'), true);
+
+  // 4 min before cutoff -> uses actual 4 min, not hardcoded 5 min
+  const pre4 = evaluateCutoffPreAlerts({
+    cutoffEnabled: true,
+    cutoffDate,
+    cutoffTimeFormatted: '20:30',
+    now: new Date(2026, 11, 14, 20, 26, 0),
+    remainingMl: 150,
+    volumeUnit: 'ml',
+    ledger: null,
+  });
+  assert.ok(pre4);
+  assert.equal(pre4.stage, 'pre5');
+  assert.equal(pre4.title.includes('4 min'), true);
+
+  // Past cutoff (e.g., delayed phone unlock at 21:40 for 20:30 cutoff) -> dropped
+  const pastCutoff = evaluateCutoffPreAlerts({
+    cutoffEnabled: true,
+    cutoffDate,
+    cutoffTimeFormatted: '20:30',
+    now: new Date(2026, 11, 14, 21, 40, 0),
+    remainingMl: 150,
+    volumeUnit: 'ml',
+    ledger: null,
+  });
+  assert.equal(pastCutoff, null);
+});
+
+test('workout reminders support 1x/2x slots, deduplicate, skip stale/quiet hours, and auto-stop after logging', () => {
+  const firstWindow = new Date(2026, 11, 14, 17, 10, 0);
+  const firstTrigger = evaluateWorkoutReminder({
+    enabled: true,
+    frequency: 'once',
+    primaryTimeHHmm: '17:00',
+    secondTimeHHmm: '19:30',
+    workedOutToday: false,
+    isQuietHours: false,
+    now: firstWindow,
+    ledger: null,
+  });
+  assert.ok(firstTrigger);
+  assert.equal(firstTrigger.slot, 'first');
+
+  const ledgerAfterFirst: WorkoutNotifLedger = {
+    dateKey: firstTrigger.dateKey,
+    slots: ['first'],
+  };
+
+  // Deduplicated within same day
+  assert.equal(
+    evaluateWorkoutReminder({
+      enabled: true,
+      frequency: 'once',
+      primaryTimeHHmm: '17:00',
+      secondTimeHHmm: '19:30',
+      workedOutToday: false,
+      now: firstWindow,
+      ledger: ledgerAfterFirst,
+    }),
+    null
+  );
+
+  // Second slot only fires when frequency is 'twice'
+  const secondWindow = new Date(2026, 11, 14, 19, 40, 0);
+  assert.equal(
+    evaluateWorkoutReminder({
+      enabled: true,
+      frequency: 'once',
+      primaryTimeHHmm: '17:00',
+      secondTimeHHmm: '19:30',
+      workedOutToday: false,
+      now: secondWindow,
+      ledger: ledgerAfterFirst,
+    }),
+    null
+  );
+  const secondTrigger = evaluateWorkoutReminder({
+    enabled: true,
+    frequency: 'twice',
+    primaryTimeHHmm: '17:00',
+    secondTimeHHmm: '19:30',
+    workedOutToday: false,
+    now: secondWindow,
+    ledger: ledgerAfterFirst,
+  });
+  assert.ok(secondTrigger);
+  assert.equal(secondTrigger.slot, 'second');
+
+  // Auto-stops completely once a workout is logged today
+  assert.equal(
+    evaluateWorkoutReminder({
+      enabled: true,
+      frequency: 'twice',
+      primaryTimeHHmm: '17:00',
+      secondTimeHHmm: '19:30',
+      workedOutToday: true,
+      now: firstWindow,
+      ledger: null,
+    }),
+    null
+  );
+  assert.equal(
+    getNextWorkoutReminderLabel({
+      enabled: true,
+      frequency: 'twice',
+      primaryTimeHHmm: '17:00',
+      secondTimeHHmm: '19:30',
+      workedOutToday: true,
+      now: firstWindow,
+    }).includes('Done for today'),
+    true
+  );
+
+  // Skips stale alert (> 30m past slot) and quiet hours
+  assert.equal(
+    evaluateWorkoutReminder({
+      enabled: true,
+      frequency: 'once',
+      primaryTimeHHmm: '17:00',
+      workedOutToday: false,
+      now: new Date(2026, 11, 14, 18, 0, 0),
+      ledger: null,
+    }),
+    null
+  );
+  assert.equal(
+    evaluateWorkoutReminder({
+      enabled: true,
+      frequency: 'once',
+      primaryTimeHHmm: '17:00',
+      workedOutToday: false,
+      isQuietHours: true,
+      now: firstWindow,
+      ledger: null,
+    }),
+    null
+  );
+});
+
+test('default ±30m wake goal tolerance counts ±30m as on target and honors custom tolerance changes', () => {
+  const mon = computeSleepInterval('22:45', '06:30', '2026-12-07'); // -30m early vs 07:00
+  const tue = computeSleepInterval('23:45', '07:30', '2026-12-08'); // +30m late vs 07:00
+  const sessions: SleepSession[] = [
+    {id: 'wt1', ...mon, quality: 'rested', goalWakeTimeAtLog: '07:00', updatedAt: mon.wakeTimeISO},
+    {id: 'wt2', ...tue, quality: 'rested', goalWakeTimeAtLog: '07:00', updatedAt: tue.wakeTimeISO},
+  ];
+
+  // Default tolerance (30m)
+  const defaultEval = evaluateSleepHealth(sessions, baseProfile);
+  assert.equal(defaultEval.wakeGoalToleranceMin, 30);
+  assert.equal(defaultEval.wakeAlignmentStatus, 'on-target');
+  assert.equal(defaultEval.wakeGoalHitRatePct, 100);
+  assert.equal(defaultEval.wakeGoalHitCount, 2);
+
+  // Tightened to 15m -> both ±30m mornings miss the window
+  const tightEval = evaluateSleepHealth(sessions, {...baseProfile, wakeGoalToleranceMin: 15});
+  assert.equal(tightEval.wakeGoalToleranceMin, 15);
+  assert.equal(tightEval.wakeGoalHitRatePct, 0);
+  assert.equal(tightEval.wakeGoalHitCount, 0);
+
+  // Expanded to 45m -> waking +40m late stays on-target with 100% hit rate
+  const late40 = computeSleepInterval('23:55', '07:40', '2026-12-09');
+  const widenedEval = evaluateSleepHealth(
+    [{id: 'wt3', ...late40, quality: 'rested', goalWakeTimeAtLog: '07:00', updatedAt: late40.wakeTimeISO}],
+    {...baseProfile, wakeGoalToleranceMin: 45}
+  );
+  assert.equal(widenedEval.wakeGoalToleranceMin, 45);
+  assert.equal(widenedEval.wakeAlignmentStatus, 'on-target');
+  assert.equal(widenedEval.wakeGoalHitRatePct, 100);
 });
 

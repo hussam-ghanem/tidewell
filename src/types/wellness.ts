@@ -57,6 +57,7 @@ export interface UserProfile {
   bedTime: string; // Fallback or cycle-selected bedtime HH:mm
   sleepGoalHours: number; // Auto-guided from cycles or learned
   preSleepCutoffMin: number;
+  wakeGoalToleranceMin?: number; // Acceptable ±minutes around wake goal (default 30)
   weekendRelaxedEnabled?: boolean; // Allow late wake / missed goal / extra sleep on off-days
   weekendDays?: number[]; // JS getDay() indices (default [5, 6, 0] = Fri, Sat, Sun)
   baselineActivity: ActivityBaseline;
@@ -166,6 +167,10 @@ export interface ReminderSettings {
   pausedUntilISO: string | null;
   cutoffDismissedDateKey: string | null;
   cutoffSnoozedUntilISO: string | null;
+  workoutReminderEnabled?: boolean;
+  workoutReminderFrequency?: 'once' | 'twice';
+  workoutReminderTime?: string; // HH:mm primary workout reminder
+  workoutReminderSecondTime?: string; // HH:mm optional second backup nudge
   updatedAt: string;
 }
 
@@ -271,7 +276,7 @@ export interface SleepEvaluation {
   recommendedBedTimeHHmm?: string;
   morningLightRange?: string;
   windDownStartHHmm?: string;
-  wakeGoalHitRatePct?: number; // % of accountable workdays waking within ±15m of wake goal
+  wakeGoalHitRatePct?: number; // % of accountable workdays waking within configured ±tolerance of wake goal
   wakeGoalHitCount?: number;
   accountableNightsCount?: number;
   wakeGoalToleranceMin?: number;

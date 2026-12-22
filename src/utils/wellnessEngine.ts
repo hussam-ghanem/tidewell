@@ -180,7 +180,15 @@ export function getProfileSleepGoalMin(profile: Pick<UserProfile, 'sleepGoalHour
 }
 
 export const DEFAULT_WEEKEND_DAYS = [5, 6, 0]; // Friday, Saturday, Sunday
-export const WAKE_GOAL_TOLERANCE_MIN = 15; // Waking within ±15m (incl. ±10m) counts as hitting wake goal
+export const WAKE_GOAL_TOLERANCE_MIN = 30; // Default ±30m around wake goal counts as on target
+
+export function getWakeGoalToleranceMin(
+  profile?: Pick<UserProfile, 'wakeGoalToleranceMin'>
+): number {
+  const raw = Number(profile?.wakeGoalToleranceMin);
+  if (!Number.isFinite(raw)) return WAKE_GOAL_TOLERANCE_MIN;
+  return Math.max(5, Math.min(90, Math.round(raw)));
+}
 
 export function getWeekendDays(
   profile: Pick<UserProfile, 'weekendRelaxedEnabled' | 'weekendDays'>
@@ -1172,6 +1180,7 @@ export function evaluateSleepHealth(
       latestWakeShiftMin: 0,
       avgWakeShiftMin: 0,
       wakeAlignmentStatus: 'on-target',
+      wakeGoalToleranceMin: getWakeGoalToleranceMin(profile),
       recoveryNudgeMin: 0,
       recommendedBedTimeHHmm: cycle.bedTimeHHmm,
       morningLightRange,
@@ -1203,6 +1212,7 @@ export function evaluateSleepHealth(
       latestWakeShiftMin: 0,
       avgWakeShiftMin: 0,
       wakeAlignmentStatus: 'on-target',
+      wakeGoalToleranceMin: getWakeGoalToleranceMin(profile),
       recoveryNudgeMin: 0,
       recommendedBedTimeHHmm: cycle.bedTimeHHmm,
       morningLightRange,
@@ -1238,6 +1248,7 @@ export function evaluateSleepHealth(
       avgWakeShiftMin: 0,
       wakeAlignmentStatus: 'on-target',
       evaluatedWakeGoalHHmm: profile.wakeTime,
+      wakeGoalToleranceMin: getWakeGoalToleranceMin(profile),
       bedtimeDriftDirection: 'steady',
       latestBedtimeShiftMin: 0,
       recoveryNudgeMin: 0,
@@ -1284,11 +1295,16 @@ export function evaluateSleepHealth(
   });
   const latestWakeShiftMin = Math.round(wakeShifts[0]);
   const avgWakeShiftMin = Math.round(wakeShifts.reduce((s, x) => s + x, 0) / wakeShifts.length);
-  const wakeGoalHitCount = wakeShifts.filter((s) => Math.abs(s) <= WAKE_GOAL_TOLERANCE_MIN).length;
+  const wakeToleranceMin = getWakeGoalToleranceMin(profile);
+  const wakeGoalHitCount = wakeShifts.filter((s) => Math.abs(s) <= wakeToleranceMin).length;
   const wakeGoalHitRatePct = Math.round((wakeGoalHitCount / accountableDays.length) * 100);
 
   const minCycleTarget = Math.min(360, latestDayTargetMin);
   const belowMinimumMin = latestIsWeekend ? 0 : Math.max(0, minCycleTarget - effectiveLastTotal);
+
+  const slightlyLateThreshold = Math.max(40, wakeToleranceMin + 1);
+  const lateThreshold = Math.max(70, wakeToleranceMin + 30);
+  const earlyThreshold = -Math.max(60, wakeToleranceMin + 20);
 
   // When only 1 weekday night exists, measure drift vs goal bed, treating nights inside the 4–6 cycle range (<=95m) as valid
   const rawSingleShift = signedCircularDiffMin(localMinutesOfDay(bedIsos[0]), latestDayGoalBedMin);
@@ -1296,7 +1312,7 @@ export function evaluateSleepHealth(
     accountableDays.length === 1 &&
     effectiveLastTotal >= minCycleTarget &&
     Math.abs(rawSingleShift) <= 95 &&
-    Math.abs(latestWakeShiftMin) < 40;
+    Math.abs(latestWakeShiftMin) < slightlyLateThreshold;
   const singleNightBedShift = isSingleNightWithinCycleWindow ? 0 : Math.abs(rawSingleShift);
   const bedtimeDriftMin = accountableDays.length >= 2 ? bedDispersion.stdDevMin : singleNightBedShift;
   const wakeDriftMin =
@@ -1319,23 +1335,26 @@ export function evaluateSleepHealth(
     bedtimeDriftDirection = 'irregular';
   }
 
-  // Classify wake goal alignment honestly against historical weekday wake goals
+  // Classify wake goal alignment honestly against historical weekday wake goals and user tolerance
   const peakLateWakeMin = Math.max(latestWakeShiftMin, avgWakeShiftMin);
   let wakeAlignmentStatus: SleepEvaluation['wakeAlignmentStatus'] = 'on-target';
-  if (peakLateWakeMin >= 70) {
+  if (peakLateWakeMin >= lateThreshold) {
     wakeAlignmentStatus = 'late';
-  } else if (peakLateWakeMin >= 40) {
+  } else if (peakLateWakeMin >= slightlyLateThreshold) {
     wakeAlignmentStatus = 'slightly-late';
-  } else if (latestWakeShiftMin <= -60 && avgWakeShiftMin <= -45) {
+  } else if (latestWakeShiftMin <= earlyThreshold && avgWakeShiftMin <= Math.min(-45, earlyThreshold + 15)) {
     wakeAlignmentStatus = 'early';
   }
 
-  // Sleep Regularity Index (0-100) across workdays; ±12m wake variance (e.g. ±10m around goal) has 0 penalty
+  // Sleep Regularity Index (0-100) across workdays; wake variance inside configured tolerance has 0 penalty
+  const wakeDriftFreeBuffer = Math.max(12, wakeToleranceMin);
+  const avgWakeFreeBuffer = Math.max(20, wakeToleranceMin);
+  const latestWakeFreeBuffer = Math.max(20, wakeToleranceMin);
   const regPenalty =
     bedtimeDriftMin * 0.45 +
-    Math.max(0, wakeDriftMin - 12) * 0.45 +
-    Math.max(0, Math.abs(avgWakeShiftMin) - 20) * 0.35 +
-    Math.max(0, Math.abs(latestWakeShiftMin) - 30) * 0.2;
+    Math.max(0, wakeDriftMin - wakeDriftFreeBuffer) * 0.45 +
+    Math.max(0, Math.abs(avgWakeShiftMin) - avgWakeFreeBuffer) * 0.35 +
+    Math.max(0, Math.abs(latestWakeShiftMin) - latestWakeFreeBuffer) * 0.2;
   const regularityScore = Math.max(0, Math.min(100, Math.round(100 - regPenalty)));
 
   const hasRepeatedSleepDebt =
@@ -1364,7 +1383,7 @@ export function evaluateSleepHealth(
       `Your latest rest (${formatDuration(effectiveLastTotal)}) met the 6h (4-cycle) minimum and sits ${formatDuration(lastNightShortfallMin)} below the 7h 30m optimal window.`
     );
   }
-  if (peakLateWakeMin >= 40) {
+  if (peakLateWakeMin >= slightlyLateThreshold) {
     recommendations.push(
       `On weekdays you woke ${formatDuration(peakLateWakeMin)} later than your ${formatTimeShort(latestDayWakeHHmm)} goal (avg ${formatTimeShort(learned.learnedWakeTimeHHmm)}). Anchor waking closer to ${formatTimeShort(profile.wakeTime)} with bright light (${morningLightRange}) or update your wake target.`
     );
@@ -1475,7 +1494,7 @@ export function evaluateSleepHealth(
     wakeGoalHitRatePct,
     wakeGoalHitCount,
     accountableNightsCount: accountableDays.length,
-    wakeGoalToleranceMin: WAKE_GOAL_TOLERANCE_MIN,
+    wakeGoalToleranceMin: wakeToleranceMin,
     latestIsWeekendOffDay: latestIsWeekend,
     weekendRestCount: weekendDaysInRecent.length,
     recommendations,

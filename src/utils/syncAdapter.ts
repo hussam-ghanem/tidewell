@@ -47,6 +47,7 @@ export function createDefaultProfile(): UserProfile {
     bedTime: '23:15',
     sleepGoalHours: 7.5,
     preSleepCutoffMin: 60,
+    wakeGoalToleranceMin: 30,
     weekendRelaxedEnabled: true,
     weekendDays: [5, 6, 0],
     baselineActivity: 'moderate',
@@ -78,6 +79,10 @@ export function createDefaultReminders(): ReminderSettings {
     pausedUntilISO: null,
     cutoffDismissedDateKey: null,
     cutoffSnoozedUntilISO: null,
+    workoutReminderEnabled: false,
+    workoutReminderFrequency: 'once',
+    workoutReminderTime: '17:00',
+    workoutReminderSecondTime: '19:30',
     updatedAt: new Date().toISOString(),
   };
 }

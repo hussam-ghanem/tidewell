@@ -133,6 +133,14 @@ public class TidewellWidgetPlugin extends Plugin {
         int bedHour = call.getInt("bedHour", 23);
         int bedMin = call.getInt("bedMin", 0);
 
+        boolean workoutReminderEnabled = Boolean.TRUE.equals(call.getBoolean("workoutReminderEnabled", false));
+        boolean workoutReminderTwice = Boolean.TRUE.equals(call.getBoolean("workoutReminderTwice", false));
+        int workoutHour1 = call.getInt("workoutHour1", 17);
+        int workoutMin1 = call.getInt("workoutMin1", 0);
+        int workoutHour2 = call.getInt("workoutHour2", 19);
+        int workoutMin2 = call.getInt("workoutMin2", 30);
+        String lastWorkoutDateKey = call.getString("lastWorkoutDateKey", "");
+
         TidewellAlarmScheduler.updateScheduleAndReschedule(
                 context,
                 pushEnabled,
@@ -150,7 +158,14 @@ public class TidewellWidgetPlugin extends Plugin {
                 wakeHour,
                 wakeMin,
                 bedHour,
-                bedMin
+                bedMin,
+                workoutReminderEnabled,
+                workoutReminderTwice,
+                workoutHour1,
+                workoutMin1,
+                workoutHour2,
+                workoutMin2,
+                lastWorkoutDateKey
         );
 
         call.resolve();

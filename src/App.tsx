@@ -27,21 +27,28 @@ type SettingsTab = 'profile' | 'drinks' | 'reminders' | 'backup';
 const AppShell: React.FC = () => {
   const {snapshot, defaultCup, logDrink, toggleTheme, toast, dismissToast} = useWellness();
   const [activeTab, setActiveTab] = useState<AppTab>(() => {
-    if (typeof window === 'undefined') return 'home';
-    const tab = new URLSearchParams(window.location.search).get('tab');
-    if (tab === 'water' || tab === 'sleep' || tab === 'workouts' || tab === 'stats') {
-      return tab;
+    if (typeof window !== 'undefined') {
+      const tab = new URLSearchParams(window.location.search).get('tab');
+      if (tab === 'water' || tab === 'sleep' || tab === 'workouts' || tab === 'stats') {
+        return tab;
+      }
+      if (tab === 'home') {
+        return 'home';
+      }
     }
-    return 'home';
+    return snapshot.activeSleepStartISO ? 'sleep' : 'home';
   });
   const [settingsSection, setSettingsSection] = useState<SettingsTab | null>(null);
   const shortcutHandledRef = useRef(false);
   const activeTabRef = useRef<AppTab>(activeTab);
   const settingsRef = useRef<SettingsTab | null>(settingsSection);
+  const sleepActiveRef = useRef<boolean>(Boolean(snapshot.activeSleepStartISO));
+  const wasHiddenRef = useRef<boolean>(false);
   const subHistoryPushedRef = useRef(false);
 
   activeTabRef.current = activeTab;
   settingsRef.current = settingsSection;
+  sleepActiveRef.current = Boolean(snapshot.activeSleepStartISO);
 
   const isAtHomeRoot = activeTab === 'home' && settingsSection === null;
 
@@ -54,6 +61,23 @@ const AppShell: React.FC = () => {
       subHistoryPushedRef.current = false;
     }
   }, [isAtHomeRoot]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const handleVisibility = () => {
+      if (document.visibilityState === 'hidden') {
+        wasHiddenRef.current = true;
+      } else if (document.visibilityState === 'visible' && wasHiddenRef.current) {
+        wasHiddenRef.current = false;
+        if (sleepActiveRef.current) {
+          setSettingsSection(null);
+          setActiveTab('sleep');
+        }
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibility);
+    return () => document.removeEventListener('visibilitychange', handleVisibility);
+  }, []);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -179,7 +203,9 @@ const AppShell: React.FC = () => {
           {activeTab === 'sleep' && (
             <SleepView onOpenSettings={(tab) => setSettingsSection(tab ?? 'reminders')} />
           )}
-          {activeTab === 'workouts' && <WorkoutsView />}
+          {activeTab === 'workouts' && (
+            <WorkoutsView onOpenSettings={(tab) => setSettingsSection(tab ?? 'reminders')} />
+          )}
           {activeTab === 'stats' && <StatsView />}
         </div>
       </main>
