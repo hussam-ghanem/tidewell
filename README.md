@@ -27,9 +27,10 @@ A personal Android app to track **water, sleep and workouts** in one place.
 
 ## Install
 
-1. On your Android phone, open the [latest release](https://github.com/hussam-ghanem/tidewell/releases/latest).
-2. Under **Assets**, download the `.apk` file.
-3. Open it, and allow installing from this source if Android asks.
+1. Open the **Actions** tab and tap the latest successful **Build Tidewell Android APK** run.
+2. Under **Artifacts**, download **Tidewell-Android-APK** (you need to be signed in to GitHub).
+3. Unzip it and open `app-debug.apk` on your Android phone.
+4. Allow installing from this source if Android asks.
 
 ## Build
 
