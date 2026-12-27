@@ -42,6 +42,8 @@ export function evaluateWorkoutReminder(params: {
   isQuietHours?: boolean;
   now: Date;
   ledger: WorkoutNotifLedger | null;
+  trainingDays?: number[]; // Monday = 0; empty means every day
+  lastWorkoutDateKey?: string;
 }): WorkoutReminderTrigger | null {
   const {
     enabled,
@@ -56,6 +58,15 @@ export function evaluateWorkoutReminder(params: {
 
   // Auto-stop completely once a workout is logged today
   if (!enabled || workedOutToday || isQuietHours) return null;
+
+  const {trainingDays = [], lastWorkoutDateKey = ''} = params;
+  const yesterday = new Date(now);
+  yesterday.setDate(yesterday.getDate() - 1);
+  const isTraining = (d: Date) => trainingDays.includes((d.getDay() + 6) % 7);
+  const missed =
+    trainingDays.length > 0 && isTraining(yesterday) && lastWorkoutDateKey < toDateKey(yesterday);
+  // With a plan: remind on training days, and the day after a missed one
+  if (trainingDays.length > 0 && !isTraining(now) && !missed) return null;
 
   const dateKey = toDateKey(now);
   const alreadySent = ledger?.dateKey === dateKey ? ledger.slots : [];
@@ -83,6 +94,15 @@ export function evaluateWorkoutReminder(params: {
           title: 'Evening workout check-in',
           body: 'Still time for a quick session or walk before bed. Log it to stop reminders for today.',
           toastMessage: `Workout reminder (${label}) · Log a session to silence for today`,
+        };
+      }
+      if (missed) {
+        return {
+          dateKey,
+          slot: 'first',
+          title: 'You missed yesterday',
+          body: 'No problem. Your workout is still waiting, so do it today.',
+          toastMessage: 'You missed yesterday’s workout. You can do it today.',
         };
       }
       return {

@@ -42,6 +42,7 @@ public class MainActivity extends BridgeActivity {
     @Override
     public void onCreate(Bundle savedInstanceState) {
         registerPlugin(TidewellWidgetPlugin.class);
+        registerPlugin(TidewellTrainingPlugin.class);
         super.onCreate(savedInstanceState);
 
         View content = findViewById(android.R.id.content);
@@ -79,6 +80,33 @@ public class MainActivity extends BridgeActivity {
 `;
 fs.writeFileSync(mainActivityPath, mainActivityContent, 'utf8');
 
+// Google sign-in library used by TidewellTrainingPlugin
+const gradlePath = path.join(rootDir, 'android', 'app', 'build.gradle');
+let gradle = fs.readFileSync(gradlePath, 'utf8');
+if (!gradle.includes('play-services-auth')) {
+  gradle += '\ndependencies {\n    implementation "com.google.android.gms:play-services-auth:21.3.0"\n}\n';
+  fs.writeFileSync(gradlePath, gradle, 'utf8');
+}
+
+// Sign with the permanent key when the workflow provides it
+if (process.env.TIDEWELL_KEYSTORE && !gradle.includes('TIDEWELL_KEYSTORE')) {
+  gradle += [
+    '',
+    'android {',
+    '    signingConfigs {',
+    '        debug {',
+    '            storeFile file(System.getenv("TIDEWELL_KEYSTORE"))',
+    '            storePassword "android"',
+    '            keyAlias "androiddebugkey"',
+    '            keyPassword "android"',
+    '        }',
+    '    }',
+    '}',
+    ''
+  ].join('\n');
+  fs.writeFileSync(gradlePath, gradle, 'utf8');
+}
+
 // Inject Android permissions, widget providers, and background notification receiver in AndroidManifest.xml
 const manifestPath = path.join(androidMain, 'AndroidManifest.xml');
 let manifest = fs.readFileSync(manifestPath, 'utf8');
@@ -95,6 +123,12 @@ const requiredPermissions = [
 ];
 
 const missingPerms = requiredPermissions.filter((perm) => !manifest.includes(perm));
+if (!manifest.includes('android.intent.action.TTS_SERVICE')) {
+  manifest = manifest.replace(
+    '<application',
+    '<queries>\n        <intent>\n            <action android:name="android.intent.action.TTS_SERVICE" />\n        </intent>\n    </queries>\n\n    <application'
+  );
+}
 if (missingPerms.length > 0) {
   const permsBlock = missingPerms
     .map((perm) => `    <uses-permission android:name="${perm}" />`)

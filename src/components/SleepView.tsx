@@ -508,6 +508,66 @@ export const SleepView: React.FC<{
               );
             })()}
 
+            {/* Customizable Wake-Up Flexibility Window */}
+            {(() => {
+              const wakeToleranceMin = getWakeGoalToleranceMin(snapshot.profile);
+              return (
+                <div className="rounded-2xl bg-slate-50/90 dark:bg-slate-800/40 border border-slate-200/80 dark:border-slate-700/70 p-3.5 space-y-2.5">
+                  <div className="flex items-start justify-between gap-3">
+                    <div>
+                      <div className="text-xs font-bold text-slate-900 dark:text-white">
+                        On-Time Wake Window
+                      </div>
+                      <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                        Waking within ±{wakeToleranceMin} min of your goal counts as on target.
+                      </p>
+                    </div>
+                    <div className="inline-flex items-center gap-1.5 shrink-0">
+                      <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">±</span>
+                      <input
+                        type="number"
+                        min={5}
+                        max={90}
+                        step={5}
+                        aria-label="Custom wake window tolerance in minutes"
+                        value={wakeToleranceMin}
+                        onChange={(e) => {
+                          const parsed = parseInt(e.target.value, 10);
+                          if (Number.isFinite(parsed)) {
+                            updateProfile({
+                              wakeGoalToleranceMin: Math.max(5, Math.min(90, parsed)),
+                            });
+                          }
+                        }}
+                        className="w-14 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-2 py-1 text-center text-xs font-mono-tabular font-bold text-slate-900 dark:text-white min-h-[32px]"
+                      />
+                      <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">min</span>
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-5 gap-1.5">
+                    {WAKE_TOLERANCE_PRESETS.map((preset) => {
+                      const active = wakeToleranceMin === preset;
+                      return (
+                        <button
+                          type="button"
+                          key={preset}
+                          onClick={() => updateProfile({wakeGoalToleranceMin: preset})}
+                          aria-pressed={active}
+                          className={`py-1.5 rounded-xl border text-[11px] font-semibold font-mono-tabular transition min-h-[34px] ${
+                            active
+                              ? 'border-indigo-600 bg-indigo-600 text-white shadow-xs'
+                              : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:border-indigo-400'
+                          }`}
+                        >
+                          ±{preset}m
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              );
+            })()}
+
             {/* Relaxed Weekend / Off-Days Selector */}
             <div className="rounded-2xl bg-slate-50/90 dark:bg-slate-800/40 border border-slate-200/80 dark:border-slate-700/70 p-3.5 space-y-2.5">
               <div className="flex items-start justify-between gap-3">

@@ -17,6 +17,7 @@ import {DrinkIcon} from './DrinkIcon';
 type RangeMode = '7d' | '30d' | '90d' | '1y' | 'custom';
 type BucketMode = 'daily' | 'weekly' | 'monthly';
 type HoveredTarget = {chart: 'water' | 'sleep' | 'workout'; idx: number} | null;
+import {TrainingProgress} from './training/Progress';
 
 export const StatsView: React.FC = () => {
   const {snapshot, streak, workoutConsistency, sleepEval, learnedSleep} = useWellness();
@@ -728,6 +729,8 @@ export const StatsView: React.FC = () => {
           })}
         </div>
       </section>
+
+      <TrainingProgress />
     </div>
   );
 };

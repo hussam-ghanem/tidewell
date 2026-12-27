@@ -1,3 +1,5 @@
+import type {ExerciseItem, TrainingState} from '../training/types';
+
 export type BiologicalSex = 'male' | 'female';
 export type FemaleModifier = 'none' | 'pregnant' | 'nursing';
 export type WeightUnit = 'kg' | 'lbs';
@@ -139,6 +141,13 @@ export interface WorkoutSession {
   notes?: string;
   addHydrationBoost: boolean;
   sweatBoostMl: number;
+  // set only for workouts done with the guided player
+  title?: string;
+  items?: ExerciseItem[];
+  planned?: boolean;
+  focus?: string;
+  muscles?: string[];
+  hard?: boolean;
   updatedAt: string;
   deletedAt?: string;
 }
@@ -186,6 +195,7 @@ export interface WellnessSnapshot {
   workouts: WorkoutSession[];
   reminders: ReminderSettings;
   weatherCache: WeatherCache | null;
+  training?: TrainingState;
   lastLocalSaveAt: string;
 }
 

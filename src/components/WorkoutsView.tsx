@@ -8,6 +8,9 @@ import {
   toDateKey,
 } from '../utils/wellnessEngine';
 import {getNextWorkoutReminderLabel} from '../utils/workoutNotifications';
+import type {ExerciseItem} from '../training/types';
+import {TrainingView} from './training/TrainingView';
+import {EX} from './training/common';
 import {WORKOUT_CATEGORY_LABELS, WorkoutIcon} from './DrinkIcon';
 
 const CATEGORIES: WorkoutCategory[] = [
@@ -20,7 +23,7 @@ const CATEGORIES: WorkoutCategory[] = [
   'sports',
 ];
 
-export const WorkoutsView: React.FC<{
+const WorkoutLog: React.FC<{
   onOpenSettings?: (section?: 'profile' | 'drinks' | 'reminders' | 'backup') => void;
 }> = ({onOpenSettings}) => {
   const {
@@ -35,6 +38,7 @@ export const WorkoutsView: React.FC<{
   const unit = snapshot.profile.volumeUnit;
 
   const [showModal, setShowModal] = useState(false);
+  const [items, setItems] = useState<ExerciseItem[] | undefined>(undefined);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [dateKey, setDateKey] = useState<string>(toDateKey());
   const [category, setCategory] = useState<WorkoutCategory>('workout');
@@ -82,6 +86,7 @@ export const WorkoutsView: React.FC<{
       setCategory(existing.category);
       setDurationStr(existing.durationMin ? String(existing.durationMin) : '');
       setNotes(existing.notes ?? '');
+      setItems(existing.items);
       setAddHydrationBoost(existing.addHydrationBoost);
     } else {
       setEditingId(null);
@@ -89,6 +94,7 @@ export const WorkoutsView: React.FC<{
       setCategory('workout');
       setDurationStr('');
       setNotes('');
+      setItems(undefined);
       setAddHydrationBoost(snapshot.profile.autoLinkWorkoutSweat);
     }
     setShowModal(true);
@@ -114,6 +120,7 @@ export const WorkoutsView: React.FC<{
       notes: notes.trim() || undefined,
       addHydrationBoost,
       sweatBoostMl: previewBoostMl,
+      ...(items ? {items} : {}),
     });
     setShowModal(false);
   };
@@ -122,11 +129,8 @@ export const WorkoutsView: React.FC<{
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold text-slate-900 dark:text-white">
-            Workout Tracker
-          </h1>
-          <p className="text-sm text-slate-600 dark:text-slate-300 mt-1">
-            Simply track the days you work out—no complex intensity, environment, or calorie inputs.
+          <p className="text-sm text-slate-600 dark:text-slate-300">
+            Every workout, including ones you log yourself.
           </p>
         </div>
 
@@ -276,7 +280,7 @@ export const WorkoutsView: React.FC<{
                       <div className="min-w-0">
                         <div className="text-sm font-semibold text-slate-900 dark:text-white truncate">
                           {WORKOUT_CATEGORY_LABELS[w.category]}
-                          {w.notes ? ` · ${w.notes}` : ''}
+                          {w.title ? ` · ${w.title}` : ''}{w.notes ? ` · ${w.notes}` : ''}
                         </div>
                         <div className="text-xs text-slate-500 dark:text-slate-400 flex flex-wrap items-center gap-1.5 mt-0.5">
                           <span className="font-mono-tabular">{w.dateKey}</span>
@@ -526,6 +530,28 @@ export const WorkoutsView: React.FC<{
                 </div>
               </label>
 
+              {items?.map((item, i) => (
+                <div key={item.id}>
+                  <div className="text-xs font-semibold mb-1">{EX[item.id]?.name ?? item.id}</div>
+                  {item.sets.map((set, k) => (
+                    <div key={k} className="flex gap-2 mb-1">
+                      {(['reps', 'weight'] as const).map((field) => (
+                        <label key={field} className="flex-1 text-[11px] text-slate-500">
+                          Set {k + 1} {field === 'reps' ? (EX[item.id]?.mode === 'time' ? 'seconds' : 'reps') : 'kg'}
+                          <input
+                            type="number"
+                            min={0}
+                            value={set[field] ?? ''}
+                            onChange={(ev) => setItems(items.map((x, a) => a !== i ? x : {...x, sets: x.sets.map((y, b) => b !== k ? y : {...y, [field]: ev.target.value === '' ? '' : +ev.target.value})}))}
+                            className="w-full min-h-[40px] px-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-transparent text-sm"
+                          />
+                        </label>
+                      ))}
+                    </div>
+                  ))}
+                </div>
+              ))}
+
               <button
                 type="submit"
                 className="w-full rounded-xl bg-emerald-600 text-white py-3 text-sm font-semibold hover:bg-emerald-700 min-h-[48px]"
@@ -539,3 +565,7 @@ export const WorkoutsView: React.FC<{
     </div>
   );
 };
+
+export const WorkoutsView: React.FC<{
+  onOpenSettings?: (section?: 'profile' | 'drinks' | 'reminders' | 'backup') => void;
+}> = (props) => <TrainingView log={<WorkoutLog {...props} />} />;

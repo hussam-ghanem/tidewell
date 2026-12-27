@@ -28,6 +28,7 @@ import {
 } from 'lucide-react';
 import {AnimatePresence, motion} from 'motion/react';
 import {useWellness} from '../context/WellnessContext';
+import {GoogleBackup} from './GoogleBackup';
 import {
   ActivityBaseline,
   BiologicalSex,
@@ -1676,6 +1677,8 @@ export const SettingsModal: React.FC<{
                   </p>
                 </div>
               </section>
+
+              <GoogleBackup />
 
               <section className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-4 sm:p-5 space-y-3">
                 <h3 className="text-sm font-bold text-slate-900 dark:text-white">

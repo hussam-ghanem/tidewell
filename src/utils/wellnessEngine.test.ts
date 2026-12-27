@@ -1001,3 +1001,36 @@ test('default ±30m wake goal tolerance counts ±30m as on target and honors cus
   assert.equal(widenedEval.wakeGoalHitRatePct, 100);
 });
 
+
+test('default ±30m wake goal tolerance counts ±30m as on target and honors custom tolerance changes', () => {
+  const mon = computeSleepInterval('22:45', '06:30', '2026-12-07'); // -30m early vs 07:00
+  const tue = computeSleepInterval('23:45', '07:30', '2026-12-08'); // +30m late vs 07:00
+  const sessions: SleepSession[] = [
+    {id: 'wt1', ...mon, quality: 'rested', goalWakeTimeAtLog: '07:00', updatedAt: mon.wakeTimeISO},
+    {id: 'wt2', ...tue, quality: 'rested', goalWakeTimeAtLog: '07:00', updatedAt: tue.wakeTimeISO},
+  ];
+
+  // Default tolerance (30m)
+  const defaultEval = evaluateSleepHealth(sessions, baseProfile);
+  assert.equal(defaultEval.wakeGoalToleranceMin, 30);
+  assert.equal(defaultEval.wakeAlignmentStatus, 'on-target');
+  assert.equal(defaultEval.wakeGoalHitRatePct, 100);
+  assert.equal(defaultEval.wakeGoalHitCount, 2);
+
+  // Tightened to 15m -> both ±30m mornings miss the window
+  const tightEval = evaluateSleepHealth(sessions, {...baseProfile, wakeGoalToleranceMin: 15});
+  assert.equal(tightEval.wakeGoalToleranceMin, 15);
+  assert.equal(tightEval.wakeGoalHitRatePct, 0);
+  assert.equal(tightEval.wakeGoalHitCount, 0);
+
+  // Expanded to 45m -> waking +40m late stays on-target with 100% hit rate
+  const late40 = computeSleepInterval('23:55', '07:40', '2026-12-09');
+  const widenedEval = evaluateSleepHealth(
+    [{id: 'wt3', ...late40, quality: 'rested', goalWakeTimeAtLog: '07:00', updatedAt: late40.wakeTimeISO}],
+    {...baseProfile, wakeGoalToleranceMin: 45}
+  );
+  assert.equal(widenedEval.wakeGoalToleranceMin, 45);
+  assert.equal(widenedEval.wakeAlignmentStatus, 'on-target');
+  assert.equal(widenedEval.wakeGoalHitRatePct, 100);
+});
+

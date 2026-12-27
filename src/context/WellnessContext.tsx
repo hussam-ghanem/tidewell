@@ -63,6 +63,7 @@ import {
   readWorkoutNotifLedger,
   recordWorkoutNotifSent,
 } from '../utils/workoutNotifications';
+import type {TrainingState} from '../training/types';
 
 interface ToastState {
   id: string;
@@ -141,6 +142,7 @@ interface WellnessContextValue {
   deleteSleepSession: (id: string) => void;
   quickMarkWorkedOutToday: (category?: WorkoutCategory, durationMin?: number, notes?: string) => void;
   saveWorkout: (workout: Omit<WorkoutSession, 'id' | 'updatedAt'> & {id?: string}) => void;
+  updateTraining: (change: (prev: TrainingState | undefined) => TrainingState) => void;
   deleteWorkout: (id: string) => void;
   saveDrinkType: (drink: Omit<DrinkType, 'updatedAt'>) => void;
   toggleArchiveDrink: (id: string) => void;
@@ -804,6 +806,8 @@ export const WellnessProvider: React.FC<{children: React.ReactNode}> = ({childre
       primaryTimeHHmm: r.workoutReminderTime ?? '17:00',
       secondTimeHHmm: r.workoutReminderSecondTime ?? '19:30',
       workedOutToday: todayWorkouts.length > 0,
+      trainingDays: snapshot.training?.profile.days,
+      lastWorkoutDateKey: snapshot.workouts.reduce((a, w) => (w.dateKey > a ? w.dateKey : a), ''),
       isQuietHours: cutoffStatus.isSleepingHours || cutoffStatus.isCutoffActive,
       now,
       ledger,
@@ -887,7 +891,8 @@ export const WellnessProvider: React.FC<{children: React.ReactNode}> = ({childre
       workoutMin1: Number.isFinite(wM1) ? wM1 : 0,
       workoutHour2: Number.isFinite(wH2) ? wH2 : 19,
       workoutMin2: Number.isFinite(wM2) ? wM2 : 30,
-      lastWorkoutDateKey: todayWorkouts.length > 0 ? todayKey : '',
+      lastWorkoutDateKey: snapshot.workouts.reduce((a, w) => (w.dateKey > a ? w.dateKey : a), ''),
+      trainingDaysMask: (snapshot.training?.profile.days ?? []).reduce((m, d) => m | (1 << d), 0),
     };
 
     const sig = JSON.stringify({
@@ -921,6 +926,7 @@ export const WellnessProvider: React.FC<{children: React.ReactNode}> = ({childre
     totalGoalMl,
     todayWorkouts.length,
     todayKey,
+    snapshot.training?.profile.days,
   ]);
 
   const sleepEval = useMemo(
@@ -1329,6 +1335,13 @@ export const WellnessProvider: React.FC<{children: React.ReactNode}> = ({childre
     [showToast]
   );
 
+  const updateTraining = useCallback(
+    (change: (prev: TrainingState | undefined) => TrainingState) => {
+      setSnapshot((prev) => ({...prev, training: change(prev.training), lastLocalSaveAt: new Date().toISOString()}));
+    },
+    []
+  );
+
   const deleteWorkout = useCallback(
     (id: string) => {
       const removed = snapshot.workouts.find((w) => w.id === id);
@@ -1574,6 +1587,7 @@ export const WellnessProvider: React.FC<{children: React.ReactNode}> = ({childre
       deleteSleepSession,
       quickMarkWorkedOutToday,
       saveWorkout,
+      updateTraining,
       deleteWorkout,
       saveDrinkType,
       toggleArchiveDrink,
@@ -1636,6 +1650,7 @@ export const WellnessProvider: React.FC<{children: React.ReactNode}> = ({childre
       deleteSleepSession,
       quickMarkWorkedOutToday,
       saveWorkout,
+      updateTraining,
       deleteWorkout,
       saveDrinkType,
       toggleArchiveDrink,

@@ -46,6 +46,7 @@ export interface NativeReminderSchedulePayload {
   workoutMin1?: number;
   workoutHour2?: number;
   workoutMin2?: number;
+  trainingDaysMask?: number;
   lastWorkoutDateKey?: string;
 }
 
