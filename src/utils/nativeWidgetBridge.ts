@@ -173,6 +173,8 @@ export async function setNativeAtHomeRoot(atHomeRoot: boolean): Promise<void> {
 export async function getNativeAndroidLocation(): Promise<{latitude: number; longitude: number} | null> {
   const plugin = getNativePlugin();
   if (!plugin?.getNativeLocation) return null;
+  // asks to switch location on first, so there is no need to use the quick settings panel
+  await (window as any).Capacitor?.Plugins?.TidewellTraining?.ensureLocationOn?.();
   return plugin.getNativeLocation();
 }
 

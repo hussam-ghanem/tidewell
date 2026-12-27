@@ -3,6 +3,7 @@ package com.tidewell.app;
 import android.app.Activity;
 import android.app.PendingIntent;
 import android.content.Intent;
+import android.provider.Settings;
 import android.speech.tts.TextToSpeech;
 import android.view.WindowManager;
 import com.getcapacitor.JSObject;
@@ -14,18 +15,25 @@ import com.google.android.gms.auth.api.identity.AuthorizationRequest;
 import com.google.android.gms.auth.api.identity.AuthorizationResult;
 import com.google.android.gms.auth.api.identity.Identity;
 import com.google.android.gms.common.api.ApiException;
+import com.google.android.gms.common.api.ResolvableApiException;
+import com.google.android.gms.location.LocationRequest;
+import com.google.android.gms.location.LocationServices;
+import com.google.android.gms.location.LocationSettingsRequest;
+import com.google.android.gms.location.Priority;
 import com.google.android.gms.common.api.Scope;
 import java.util.Collections;
 
 /** Voice counting, keeping the screen on, and Google sign-in for Drive backup. */
-@CapacitorPlugin(name = "TidewellTraining", requestCodes = {TidewellTrainingPlugin.GOOGLE_REQUEST})
+@CapacitorPlugin(name = "TidewellTraining", requestCodes = {TidewellTrainingPlugin.GOOGLE_REQUEST, TidewellTrainingPlugin.LOCATION_REQUEST})
 public class TidewellTrainingPlugin extends Plugin {
     static final int GOOGLE_REQUEST = 4711;
+    static final int LOCATION_REQUEST = 4712;
     private static final String DRIVE_APPDATA = "https://www.googleapis.com/auth/drive.appdata";
 
     private TextToSpeech tts;
     private boolean ttsReady = false;
     private PluginCall googleCall;
+    private PluginCall locationCall;
 
     @Override
     public void load() {
@@ -84,6 +92,16 @@ public class TidewellTrainingPlugin extends Plugin {
     @Override
     protected void handleOnActivityResult(int requestCode, int resultCode, Intent data) {
         super.handleOnActivityResult(requestCode, resultCode, data);
+        if (requestCode == LOCATION_REQUEST && locationCall != null) {
+            PluginCall waiting = locationCall;
+            locationCall = null;
+            if (resultCode == Activity.RESULT_OK) {
+                waiting.resolve();
+            } else {
+                waiting.reject("Location stayed off");
+            }
+            return;
+        }
         if (requestCode != GOOGLE_REQUEST || googleCall == null) {
             return;
         }
@@ -92,7 +110,7 @@ public class TidewellTrainingPlugin extends Plugin {
         try {
             finishGoogle(call, Identity.getAuthorizationClient(getActivity()).getAuthorizationResultFromIntent(data));
         } catch (ApiException e) {
-            call.reject("Google sign-in was not completed (code " + e.getStatusCode() + ")");
+            call.reject("Google sign-in was not completed (code " + e.getStatusCode() + "): " + e.getMessage());
         }
     }
 
@@ -104,6 +122,53 @@ public class TidewellTrainingPlugin extends Plugin {
         JSObject out = new JSObject();
         out.put("accessToken", result.getAccessToken());
         call.resolve(out);
+    }
+
+    /** Shows Android's own "turn on location?" pop-up when location is switched off. */
+    @PluginMethod
+    public void ensureLocationOn(PluginCall call) {
+        LocationSettingsRequest request = new LocationSettingsRequest.Builder()
+                .addLocationRequest(new LocationRequest.Builder(Priority.PRIORITY_BALANCED_POWER_ACCURACY, 10000L).build())
+                .setAlwaysShow(true)
+                .build();
+        LocationServices.getSettingsClient(getActivity())
+                .checkLocationSettings(request)
+                .addOnSuccessListener(ok -> call.resolve())
+                .addOnFailureListener(e -> {
+                    try {
+                        if (e instanceof ResolvableApiException) {
+                            locationCall = call;
+                            ((ResolvableApiException) e).startResolutionForResult(getActivity(), LOCATION_REQUEST);
+                            return;
+                        }
+                        getActivity().startActivity(new Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS));
+                    } catch (Exception ignored) {
+                        locationCall = null;
+                    }
+                    call.reject("Location is off");
+                });
+    }
+
+    /** The two values Google's Android sign-in client must match. */
+    @PluginMethod
+    public void appIdentity(PluginCall call) {
+        try {
+            String name = getContext().getPackageName();
+            android.content.pm.PackageInfo info = getContext().getPackageManager()
+                    .getPackageInfo(name, android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES);
+            byte[] cert = info.signingInfo.getApkContentsSigners()[0].toByteArray();
+            StringBuilder sha1 = new StringBuilder();
+            for (byte b : java.security.MessageDigest.getInstance("SHA-1").digest(cert)) {
+                if (sha1.length() > 0) sha1.append(':');
+                sha1.append(String.format(java.util.Locale.US, "%02X", b & 0xff));
+            }
+            JSObject out = new JSObject();
+            out.put("packageName", name);
+            out.put("sha1", sha1.toString());
+            call.resolve(out);
+        } catch (Exception e) {
+            call.reject("Could not read the app signature");
+        }
     }
 
     @Override

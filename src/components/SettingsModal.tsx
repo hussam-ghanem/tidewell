@@ -119,6 +119,11 @@ export const SettingsModal: React.FC<{
   } = useWellness();
 
   const [section, setSection] = useState<SettingsSection>(initialSection);
+  const [ready, setReady] = useState(false);
+  useEffect(() => {
+    const id = window.setTimeout(() => setReady(true), 60);
+    return () => window.clearTimeout(id);
+  }, []);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const audioInputRef = useRef<HTMLInputElement | null>(null);
   const [statusMsg, setStatusMsg] = useState<string>('');
@@ -163,6 +168,7 @@ export const SettingsModal: React.FC<{
   const [newCupVol, setNewCupVol] = useState<string>('');
   const [newCupIcon, setNewCupIcon] = useState<DrinkIconKey>('droplet');
   const [newCupColor, setNewCupColor] = useState('#0284C7');
+  const [newCupDrink, setNewCupDrink] = useState('water');
 
   const [editingCupId, setEditingCupId] = useState<string | null>(null);
   const [editCupLabel, setEditCupLabel] = useState('');
@@ -291,13 +297,12 @@ export const SettingsModal: React.FC<{
     if (!Number.isFinite(parsed) || parsed <= 0) return;
     const volMl = displayToMl(parsed, unit);
     const cupId = `cup-${Date.now()}`;
-    const drinkId = `cupdrink-${Date.now()}`;
     const createdName = newCupLabel.trim();
     saveCupPreset({
       id: cupId,
       label: createdName,
       volumeMl: Math.max(30, volMl),
-      drinkTypeId: drinkId,
+      drinkTypeId: newCupDrink,
       iconKey: newCupIcon,
       colorHex: newCupColor,
       pinnedToWidget: false,
@@ -576,7 +581,7 @@ export const SettingsModal: React.FC<{
           )}
 
           {/* 1. BODY PROFILE & AUTOMATIC WEATHER */}
-          {section === 'profile' && (
+          {ready && section === 'profile' && (
             <div className="space-y-4">
               {/* Weather & Location Card */}
               <section className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-4 sm:p-5 space-y-3.5">
@@ -890,7 +895,7 @@ export const SettingsModal: React.FC<{
           )}
 
           {/* 2. CUPS & WIDGET PINNING */}
-          {section === 'drinks' && (
+          {ready && section === 'drinks' && (
             <div className="space-y-4">
               <section className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-4 sm:p-5 space-y-3.5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
@@ -942,6 +947,19 @@ export const SettingsModal: React.FC<{
                       </span>
                     </div>
                   </div>
+
+                  <label className="flex items-center gap-2 text-xs font-medium text-slate-600 dark:text-slate-300">
+                    What’s in it?
+                    <select
+                      value={newCupDrink}
+                      onChange={(e) => setNewCupDrink(e.target.value)}
+                      className="flex-1 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2.5 text-xs text-slate-900 dark:text-white"
+                    >
+                      {snapshot.drinks.filter((d) => !d.archived).map((d) => (
+                        <option key={d.id} value={d.id}>{d.name}</option>
+                      ))}
+                    </select>
+                  </label>
 
                   <div className="flex flex-wrap items-center justify-between gap-3">
                     <div className="flex flex-wrap items-center gap-1">
@@ -1154,7 +1172,7 @@ export const SettingsModal: React.FC<{
           )}
 
           {/* 3. REMINDERS & BEDTIME CUTOFF */}
-          {section === 'reminders' && (
+          {ready && section === 'reminders' && (
             <div className="space-y-4">
               {/* Hydration Cadence Card */}
               <section className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-4 sm:p-5 space-y-4">
@@ -1623,10 +1641,10 @@ export const SettingsModal: React.FC<{
                   {isNative && (
                     <div className="pt-3 border-t border-slate-100 dark:border-slate-800 space-y-2.5">
                       <div className="text-xs font-semibold text-slate-800 dark:text-slate-200">
-                        Background Widgets &amp; Alarms (Android / Xiaomi)
+                        Background Widgets &amp; Alarms (Android)
                       </div>
                       <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
-                        On Xiaomi (MIUI / HyperOS), closing the app from Recents stops home widgets and alarms unless <strong>Autostart</strong> is ON, <strong>Battery Saver</strong> is <strong>No restrictions</strong>, and <strong>Exact Alarms</strong> are allowed.
+                        Many Android phones stop widgets and reminders after you close an app. To prevent that, set battery use to <strong>No restrictions</strong> (or <strong>Unrestricted</strong>), allow <strong>Exact Alarms</strong>, and turn on <strong>Autostart</strong> if your phone has that setting.
                       </p>
                       <div className="flex flex-wrap gap-2">
                         <button
@@ -1662,7 +1680,7 @@ export const SettingsModal: React.FC<{
             )}
 
           {/* 4. BACKUP, SYNC & RESET */}
-          {section === 'backup' && (
+          {ready && section === 'backup' && (
             <div className="space-y-4">
               <section className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-4 sm:p-5 flex items-start gap-3">
                 <div className="w-9 h-9 rounded-xl bg-sky-50 dark:bg-sky-950/60 text-sky-600 dark:text-sky-400 flex items-center justify-center shrink-0">

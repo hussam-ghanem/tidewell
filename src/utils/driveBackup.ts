@@ -4,6 +4,7 @@ const SYNC_KEY = 'tidewell_drive_last_sync';
 
 const plugin = () => (window as any).Capacitor?.Plugins?.TidewellTraining;
 export const driveAvailable = () => Boolean(plugin()?.googleSignIn);
+export const appIdentity = (): Promise<{packageName: string; sha1: string}> => plugin().appIdentity();
 export const lastSync = () => localStorage.getItem(SYNC_KEY) ?? '';
 
 async function api(token: string, url: string, init: RequestInit = {}) {

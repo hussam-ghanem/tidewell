@@ -15,7 +15,6 @@ import {useWellness} from '../context/WellnessContext';
 import {HydrationLog} from '../types/wellness';
 import {
   addDays,
-  computeHydrationDayRhythm,
   computeHydrationIntervalTimestamps,
   displayToMl,
   formatTimeAgo,
@@ -167,15 +166,6 @@ export const WaterView: React.FC<WaterViewProps> = ({onOpenSettings}) => {
 
   const remainingMl = Math.max(0, totalGoalMl - todayIntakeMl);
 
-  const dayRhythm = useMemo(
-    () =>
-      computeHydrationDayRhythm(
-        todayLogs,
-        totalGoalMl,
-        cutoffStatus.cutoffTimeFormatted
-      ),
-    [todayLogs, totalGoalMl, cutoffStatus.cutoffTimeFormatted]
-  );
 
   const applyBottleEstimate = (capMl: number, startLvl: number, endLvl: number) => {
     const dropFrac = Math.max(0.05, startLvl - endLvl);
@@ -585,50 +575,6 @@ export const WaterView: React.FC<WaterViewProps> = ({onOpenSettings}) => {
                   </motion.button>
                 );
               })}
-            </div>
-          </section>
-
-          {/* V2 Circadian Hydration Split */}
-          <section className="rounded-[24px] bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-5 shadow-sm space-y-3.5">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <h3 className="text-sm font-bold text-slate-900 dark:text-white">
-                  Daytime Hydration Rhythm
-                </h3>
-                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                  {dayRhythm.rhythmTip}
-                </p>
-              </div>
-              <span className="font-mono-tabular text-xs font-bold text-sky-600 dark:text-sky-400 shrink-0">
-                {dayRhythm.beforeMidAfternoonPct}% front-loaded
-              </span>
-            </div>
-
-            <div className="grid grid-cols-3 gap-2.5">
-              <div className="rounded-2xl bg-sky-50/70 dark:bg-sky-950/30 border border-sky-100 dark:border-sky-900/50 p-3">
-                <span className="text-[11px] text-slate-500 dark:text-slate-400 block">
-                  Morning (&lt;12p)
-                </span>
-                <span className="font-mono-tabular text-sm font-bold text-slate-900 dark:text-white">
-                  {mlToDisplay(dayRhythm.morningMl, unit)}
-                </span>
-              </div>
-              <div className="rounded-2xl bg-slate-50 dark:bg-slate-800/40 border border-slate-200/70 dark:border-slate-800 p-3">
-                <span className="text-[11px] text-slate-500 dark:text-slate-400 block">
-                  Midday
-                </span>
-                <span className="font-mono-tabular text-sm font-bold text-slate-900 dark:text-white">
-                  {mlToDisplay(dayRhythm.daytimeMl, unit)}
-                </span>
-              </div>
-              <div className="rounded-2xl bg-indigo-50/60 dark:bg-indigo-950/25 border border-indigo-100 dark:border-indigo-900/50 p-3">
-                <span className="text-[11px] text-slate-500 dark:text-slate-400 block">
-                  Pre-Cutoff Taper
-                </span>
-                <span className="font-mono-tabular text-sm font-bold text-slate-900 dark:text-white">
-                  {mlToDisplay(dayRhythm.eveningMl, unit)}
-                </span>
-              </div>
             </div>
           </section>
         </div>
@@ -1086,6 +1032,29 @@ export const WaterView: React.FC<WaterViewProps> = ({onOpenSettings}) => {
                         );
                       })}
                     </div>
+                    {modalMode === 'single' && (
+                      <div className="flex flex-wrap gap-1.5 mt-2" aria-label="Cup sizes">
+                        {[...new Set(snapshot.cups.filter((c) => c.drinkTypeId === selectedDrinkId).map((c) => c.volumeMl))]
+                          .sort((x, y) => x - y)
+                          .map((ml) => {
+                            const value = mlToDisplay(ml, unit, false);
+                            return (
+                              <button
+                                type="button"
+                                key={ml}
+                                onClick={() => setCustomAmountInput(value)}
+                                className={`px-3 min-h-[40px] rounded-xl border text-xs font-mono-tabular font-semibold ${
+                                  customAmountInput === value
+                                    ? 'border-sky-600 bg-sky-50/70 dark:bg-sky-950/50 text-sky-700 dark:text-sky-300'
+                                    : 'border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300'
+                                }`}
+                              >
+                                {mlToDisplay(ml, unit)}
+                              </button>
+                            );
+                          })}
+                      </div>
+                    )}
                   </div>
 
                   <div className="grid grid-cols-2 gap-2">

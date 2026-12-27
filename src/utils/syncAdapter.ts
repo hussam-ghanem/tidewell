@@ -105,6 +105,29 @@ export function createEmptySnapshot(): WellnessSnapshot {
   };
 }
 
+// Earlier versions made a new "drink" for every custom cup, so Water appeared many times.
+// Fold those into the real drinks; the cups keep their own name, size, icon and colour.
+export function mergeCupDrinks(s: WellnessSnapshot): WellnessSnapshot {
+  const real = s.drinks.filter((d) => !d.id.startsWith('cupdrink-'));
+  const byIcon: Record<string, string> = {coffee: 'coffee', tea: 'herbal-tea', milk: 'milk', citrus: 'juice', zap: 'electrolyte'};
+  const target = (id: string): string => {
+    if (!id.startsWith('cupdrink-')) return id;
+    const drink = s.drinks.find((d) => d.id === id);
+    if (!drink) return 'water';
+    const name = drink.name.toLowerCase().replace(/[\d.]+\s*(ml|oz|l)?/g, '').trim();
+    const same = real.find((d) => d.name.toLowerCase() === name);
+    if (same) return same.id;
+    const icon = byIcon[drink.iconKey];
+    return icon && real.some((d) => d.id === icon) ? icon : 'water';
+  };
+  return {
+    ...s,
+    drinks: real,
+    cups: s.cups.map((c) => ({...c, drinkTypeId: target(c.drinkTypeId)})),
+    hydrationLogs: s.hydrationLogs.map((l) => ({...l, drinkTypeId: target(l.drinkTypeId)})),
+  };
+}
+
 export const LocalSyncAdapter: StorageSyncAdapter = {
   loadSnapshot(): WellnessSnapshot {
     try {
@@ -112,7 +135,7 @@ export const LocalSyncAdapter: StorageSyncAdapter = {
       if (!raw) return createEmptySnapshot();
       const parsed = JSON.parse(raw) as Partial<WellnessSnapshot>;
       const fallback = createEmptySnapshot();
-      return {
+      return mergeCupDrinks({
         ...fallback,
         ...parsed,
         schemaVersion: 2,
@@ -130,7 +153,7 @@ export const LocalSyncAdapter: StorageSyncAdapter = {
             }))
           : [],
         weatherCache: parsed.weatherCache ?? null,
-      };
+      });
     } catch {
       return createEmptySnapshot();
     }
@@ -154,7 +177,7 @@ export const LocalSyncAdapter: StorageSyncAdapter = {
       throw new Error('Invalid Tidewell backup file.');
     }
     const fallback = createEmptySnapshot();
-    return {
+    return mergeCupDrinks({
       ...fallback,
       ...parsed,
       schemaVersion: 2,
@@ -173,7 +196,7 @@ export const LocalSyncAdapter: StorageSyncAdapter = {
         : [],
       weatherCache: parsed.weatherCache ?? null,
       lastLocalSaveAt: new Date().toISOString(),
-    };
+    });
   },
 
   getSyncMetadata(snapshot: WellnessSnapshot): SyncMetadata {

@@ -84,7 +84,7 @@ fs.writeFileSync(mainActivityPath, mainActivityContent, 'utf8');
 const gradlePath = path.join(rootDir, 'android', 'app', 'build.gradle');
 let gradle = fs.readFileSync(gradlePath, 'utf8');
 if (!gradle.includes('play-services-auth')) {
-  gradle += '\ndependencies {\n    implementation "com.google.android.gms:play-services-auth:21.3.0"\n}\n';
+  gradle += '\ndependencies {\n    implementation "com.google.android.gms:play-services-auth:21.3.0"\n    implementation "com.google.android.gms:play-services-location:21.3.0"\n}\n';
   fs.writeFileSync(gradlePath, gradle, 'utf8');
 }
 

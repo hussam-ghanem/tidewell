@@ -360,7 +360,7 @@ export const StatsView: React.FC = () => {
                 <p className="text-xs text-slate-500 dark:text-slate-400">
                   {activeWaterBar
                     ? `${activeWaterBar.rangeLabel} · ${mlToDisplay(activeWaterBar.avgVolumeMl, unit)} / ${mlToDisplay(activeWaterBar.avgGoalMl, unit)}`
-                    : 'Tap or hover a bar to inspect intake'}
+                    : 'Tap a bar to inspect intake'}
                 </p>
               </div>
               <div className="flex items-center gap-3 text-[11px] text-slate-500 dark:text-slate-400">
@@ -385,9 +385,6 @@ export const StatsView: React.FC = () => {
 
               {/* Bar Chart Canvas */}
               <div
-                onMouseLeave={() =>
-                  setHoveredTarget((prev) => (prev?.chart === 'water' ? null : prev))
-                }
                 className="relative flex-1 h-52 sm:h-56 border-b border-slate-200 dark:border-slate-800 flex items-end gap-1 sm:gap-1.5 pt-2"
               >
                 {/* Goal Dashed Line */}
@@ -409,7 +406,6 @@ export const StatsView: React.FC = () => {
                     <button
                       key={b.key}
                       type="button"
-                      onMouseEnter={() => setHoveredTarget({chart: 'water', idx})}
                       onClick={() =>
                         setHoveredTarget((prev) =>
                           prev?.chart === 'water' && prev.idx === idx
@@ -536,9 +532,6 @@ export const StatsView: React.FC = () => {
               </div>
 
               <div
-                onMouseLeave={() =>
-                  setHoveredTarget((prev) => (prev?.chart === 'sleep' ? null : prev))
-                }
                 className="relative flex-1 h-44 border-b border-slate-200 dark:border-slate-800 flex items-end gap-1 sm:gap-1.5 pt-2"
               >
                 {bars.map((b, idx) => {
@@ -549,7 +542,6 @@ export const StatsView: React.FC = () => {
                     <button
                       key={b.key}
                       type="button"
-                      onMouseEnter={() => setHoveredTarget({chart: 'sleep', idx})}
                       onClick={() =>
                         setHoveredTarget((prev) =>
                           prev?.chart === 'sleep' && prev.idx === idx
@@ -628,9 +620,6 @@ export const StatsView: React.FC = () => {
             </div>
 
             <div
-              onMouseLeave={() =>
-                setHoveredTarget((prev) => (prev?.chart === 'workout' ? null : prev))
-              }
               className="relative flex-1 h-32 border-b border-slate-200 dark:border-slate-800 flex items-end gap-1 sm:gap-1.5 pt-2"
             >
               {bars.map((b, idx) => {
@@ -642,7 +631,6 @@ export const StatsView: React.FC = () => {
                   <button
                     key={b.key}
                     type="button"
-                    onMouseEnter={() => setHoveredTarget({chart: 'workout', idx})}
                     onClick={() =>
                       setHoveredTarget((prev) =>
                         prev?.chart === 'workout' && prev.idx === idx

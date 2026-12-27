@@ -10,6 +10,7 @@ export const GoogleBackup: React.FC = () => {
   const [session, setSession] = useState<drive.DriveSession | null>(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
+  const [help, setHelp] = useState('');
   const [confirm, setConfirm] = useState<'' | 'restore' | 'overwrite' | 'delete'>('');
 
   if (!drive.driveAvailable()) return null;
@@ -21,6 +22,8 @@ export const GoogleBackup: React.FC = () => {
     try {
       await work();
     } catch (e) {
+      // most sign-in failures are the Google Cloud entry not matching this app
+      void drive.appIdentity().then((id) => setHelp(`Check that your Android client in Google Cloud has package ${id.packageName} and SHA-1 ${id.sha1}`)).catch(() => {});
       setMessage(e instanceof Error ? e.message : String((e as any)?.message ?? e));
     }
     setBusy(false);
@@ -75,6 +78,7 @@ export const GoogleBackup: React.FC = () => {
         </>
       )}
       {message && <p role="status" className="text-xs font-semibold">{message}</p>}
+      {help && !session && <p className="text-xs break-all select-text">{help}</p>}
     </div>
   );
 };
