@@ -119,11 +119,6 @@ export const SettingsModal: React.FC<{
   } = useWellness();
 
   const [section, setSection] = useState<SettingsSection>(initialSection);
-  const [ready, setReady] = useState(false);
-  useEffect(() => {
-    const id = window.setTimeout(() => setReady(true), 60);
-    return () => window.clearTimeout(id);
-  }, []);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const audioInputRef = useRef<HTMLInputElement | null>(null);
   const [statusMsg, setStatusMsg] = useState<string>('');
@@ -216,6 +211,10 @@ export const SettingsModal: React.FC<{
   }, []);
 
   useEffect(() => () => flushAllDrafts(), [flushAllDrafts]);
+
+  useEffect(() => {
+    window.scrollTo(0, 0);
+  }, [section]);
 
   const handleCloseModal = useCallback(() => {
     flushAllDrafts();
@@ -488,31 +487,12 @@ export const SettingsModal: React.FC<{
   ];
 
   return (
-    <motion.div
-      initial={{opacity: 0}}
-      animate={{opacity: 1}}
-      exit={{opacity: 0}}
-      transition={{duration: 0.14}}
-      onClick={(e) => {
-        if (e.target === e.currentTarget) handleCloseModal();
-      }}
-      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-950/65 p-0 sm:p-4"
-    >
-      <motion.div
-        role="dialog"
-        aria-modal="true"
-        aria-label="Settings"
-        initial={{opacity: 0, y: 14}}
-        animate={{opacity: 1, y: 0}}
-        exit={{opacity: 0, y: 10}}
-        transition={{duration: 0.16, ease: [0.16, 1, 0.3, 1]}}
-        className="w-full sm:max-w-2xl rounded-t-[28px] sm:rounded-[28px] bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 shadow-xl max-h-[92vh] flex flex-col overflow-hidden"
-      >
+    <div aria-label="Settings page" className="max-w-2xl mx-auto space-y-4">
         {/* Top Header */}
-        <div className="bg-white dark:bg-slate-900 px-5 sm:px-6 pt-4 pb-3 border-b border-slate-200/80 dark:border-slate-800">
+        <div>
           <div className="flex items-center justify-between gap-3">
             <div>
-              <h2 className="text-lg font-bold tracking-tight text-slate-900 dark:text-white">
+              <h2 className="text-2xl font-bold tracking-tight text-slate-900 dark:text-white">
                 Settings
               </h2>
               <p className="text-xs text-slate-500 dark:text-slate-400">
@@ -557,7 +537,7 @@ export const SettingsModal: React.FC<{
         </div>
 
         {/* Scrollable Content */}
-        <div className="p-4 sm:p-6 overflow-y-auto space-y-4 flex-1">
+        <div className="space-y-4">
           {statusMsg && (
             <div
               className={`rounded-2xl border px-4 py-2.5 text-xs flex items-center justify-between gap-3 ${
@@ -581,7 +561,7 @@ export const SettingsModal: React.FC<{
           )}
 
           {/* 1. BODY PROFILE & AUTOMATIC WEATHER */}
-          {ready && section === 'profile' && (
+          {section === 'profile' && (
             <div className="space-y-4">
               {/* Weather & Location Card */}
               <section className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-4 sm:p-5 space-y-3.5">
@@ -895,7 +875,7 @@ export const SettingsModal: React.FC<{
           )}
 
           {/* 2. CUPS & WIDGET PINNING */}
-          {ready && section === 'drinks' && (
+          {section === 'drinks' && (
             <div className="space-y-4">
               <section className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-4 sm:p-5 space-y-3.5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1172,7 +1152,7 @@ export const SettingsModal: React.FC<{
           )}
 
           {/* 3. REMINDERS & BEDTIME CUTOFF */}
-          {ready && section === 'reminders' && (
+          {section === 'reminders' && (
             <div className="space-y-4">
               {/* Hydration Cadence Card */}
               <section className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-4 sm:p-5 space-y-4">
@@ -1680,7 +1660,7 @@ export const SettingsModal: React.FC<{
             )}
 
           {/* 4. BACKUP, SYNC & RESET */}
-          {ready && section === 'backup' && (
+          {section === 'backup' && (
             <div className="space-y-4">
               <section className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-4 sm:p-5 flex items-start gap-3">
                 <div className="w-9 h-9 rounded-xl bg-sky-50 dark:bg-sky-950/60 text-sky-600 dark:text-sky-400 flex items-center justify-center shrink-0">
@@ -1833,7 +1813,6 @@ export const SettingsModal: React.FC<{
             </div>
           )}
         </div>
-      </motion.div>
-    </motion.div>
+    </div>
   );
 };

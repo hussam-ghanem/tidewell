@@ -149,7 +149,10 @@ const AppShell: React.FC = () => {
               return (
                 <button
                   key={item.id}
-                  onClick={() => setActiveTab(item.id)}
+                  onClick={() => {
+                    setSettingsSection(null);
+                    setActiveTab(item.id);
+                  }}
                   className={`py-1 transition-colors whitespace-nowrap shrink-0 border-b-2 ${
                     active
                       ? 'text-sky-600 dark:text-sky-400 border-sky-600 dark:border-sky-400 font-semibold'
@@ -188,6 +191,13 @@ const AppShell: React.FC = () => {
 
       {/* Main Workspace */}
       <main className="flex-1 w-full max-w-6xl mx-auto px-4 sm:px-6 pt-4 pb-[calc(5.25rem+env(safe-area-inset-bottom))] md:pb-12">
+        {settingsSection ? (
+          <SettingsModal
+            key={settingsSection}
+            initialSection={settingsSection}
+            onClose={() => setSettingsSection(null)}
+          />
+        ) : (
         <div key={activeTab}>
           {activeTab === 'home' && (
             <HomeView
@@ -208,6 +218,7 @@ const AppShell: React.FC = () => {
           )}
           {activeTab === 'stats' && <StatsView />}
         </div>
+        )}
       </main>
 
       {/* Mobile Fixed Bottom Navigation Bar */}
@@ -299,14 +310,6 @@ const AppShell: React.FC = () => {
 
       <OfflineIndicator />
       <OnboardingModal />
-      <AnimatePresence>
-        {settingsSection && (
-          <SettingsModal
-            initialSection={settingsSection}
-            onClose={() => setSettingsSection(null)}
-          />
-        )}
-      </AnimatePresence>
     </div>
   );
 };
