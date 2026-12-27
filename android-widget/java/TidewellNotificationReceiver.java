@@ -236,6 +236,11 @@ public class TidewellNotificationReceiver extends BroadcastReceiver {
         TidewellAlarmScheduler.rescheduleAll(context);
     }
 
+    private static boolean isTrainingDay(int mask, Calendar day) {
+        int mondayBased = (day.get(Calendar.DAY_OF_WEEK) + 5) % 7;
+        return (mask & (1 << mondayBased)) != 0;
+    }
+
     private void handleWorkoutReminder(Context context, SharedPreferences p, int slot, long scheduledAtMs) {
         if (!p.getBoolean(TidewellAlarmScheduler.KEY_WORKOUT_ENABLED, false)) {
             TidewellAlarmScheduler.rescheduleAll(context);
@@ -252,6 +257,18 @@ public class TidewellNotificationReceiver extends BroadcastReceiver {
 
         // Skip if quiet bedtime/cutoff hours already started
         if (TidewellAlarmScheduler.isQuietSleepOrCutoffWindow(context)) {
+            TidewellAlarmScheduler.rescheduleAll(context);
+            return;
+        }
+
+        // With a training plan: remind on training days, and the day after a missed one
+        int mask = p.getInt(TidewellAlarmScheduler.KEY_WORKOUT_DAYS_MASK, 0);
+        Calendar yesterday = Calendar.getInstance();
+        yesterday.add(Calendar.DAY_OF_MONTH, -1);
+        String yesterdayKey = new SimpleDateFormat("yyyy-MM-dd", Locale.US).format(yesterday.getTime());
+        boolean missed = mask != 0 && isTrainingDay(mask, yesterday)
+                && lastWorkoutKey.compareTo(yesterdayKey) < 0;
+        if (mask != 0 && !missed && !isTrainingDay(mask, Calendar.getInstance())) {
             TidewellAlarmScheduler.rescheduleAll(context);
             return;
         }
@@ -280,6 +297,10 @@ public class TidewellNotificationReceiver extends BroadcastReceiver {
         String body = slot == 2
                 ? "Still time for a quick session or walk before bed. Log it to stop reminders for today."
                 : "No workout logged today yet. Even a short walk counts — reminders stop once you log it.";
+        if (missed && slot != 2) {
+            title = "You missed yesterday";
+            body = "No problem. Your workout is still waiting, so do it today.";
+        }
         if (delayed) {
             body = body + " (Due " + formatClockTime(scheduledAtMs) + ")";
         }

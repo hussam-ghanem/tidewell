@@ -140,6 +140,7 @@ public class TidewellWidgetPlugin extends Plugin {
         int workoutHour2 = call.getInt("workoutHour2", 19);
         int workoutMin2 = call.getInt("workoutMin2", 30);
         String lastWorkoutDateKey = call.getString("lastWorkoutDateKey", "");
+        TidewellAlarmScheduler.setTrainingDays(context, call.getInt("trainingDaysMask", 0));
 
         TidewellAlarmScheduler.updateScheduleAndReschedule(
                 context,

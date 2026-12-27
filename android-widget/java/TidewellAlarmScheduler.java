@@ -56,6 +56,7 @@ public final class TidewellAlarmScheduler {
     static final String KEY_WORKOUT_HH_2 = "workout_hh_2";
     static final String KEY_WORKOUT_MM_2 = "workout_mm_2";
     static final String KEY_LAST_WORKOUT_DATE = "last_workout_date_key";
+    static final String KEY_WORKOUT_DAYS_MASK = "workout_days_mask"; // bit 0 = Monday
     static final String KEY_LAST_WORKOUT_SLOT1_DATE = "last_workout_slot1_date";
     static final String KEY_LAST_WORKOUT_SLOT2_DATE = "last_workout_slot2_date";
 
@@ -205,6 +206,10 @@ public final class TidewellAlarmScheduler {
                 .commit();
 
         rescheduleAll(context);
+    }
+
+    public static void setTrainingDays(Context context, int mask) {
+        prefs(context).edit().putInt(KEY_WORKOUT_DAYS_MASK, mask).commit();
     }
 
     public static synchronized void onWaterLoggedFromWidget(Context context) {
