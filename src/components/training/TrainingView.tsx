@@ -1,18 +1,17 @@
 import React, {useState} from 'react';
-import {ArrowLeftRight, BedDouble, CalendarDays, ChevronDown, Flame, Play, Plus, Settings2, Trophy} from 'lucide-react';
+import {ArrowLeftRight, BedDouble, CalendarDays, ChevronDown, Flame, Play, Plus, Trash2, UserRound, X} from 'lucide-react';
 import {motion} from 'motion/react';
 import * as P from '../../training/planner.js';
-import {EX as LIST} from '../../training/data.js';
 import type {Draft, PlanItem, Session, TrainingState} from '../../training/types';
 import {toDateKey} from '../../utils/wellnessEngine';
+import {Balance, ExerciseList, Picker, pickedItem} from './Picker';
 import {Chip, EX, ExerciseInfo, Sheet, Thumb, card, muted, primary, secondary, unitOf, useTraining} from './common';
 import {Player} from './Player';
 import {Setup, StepId} from './Setup';
 
-type Tab = 'today' | 'week' | 'exercises' | 'log';
-const TYPES: Record<string, string> = {auto: 'App picks', full: 'Full body', upper: 'Upper body', lower: 'Legs', push: 'Push', pull: 'Pull', core: 'Core', custom: 'My own'};
-const EDIT: [StepId, string][] = [['place', 'Where I train, equipment, gym'], ['days', 'Days and workout length'], ['goal', 'Goal and experience'], ['about', 'Age, height, weight'], ['safety', 'Health and safety'], ['test', 'Fitness test']];
-const MUSCLE_FILTERS = ['all', 'chest', 'back', 'shoulders', 'quads', 'glutes', 'hams', 'arms', 'core', 'calves'];
+type Tab = 'today' | 'week' | 'mine' | 'exercises' | 'log';
+const TYPES: Record<string, string> = {auto: 'App picks', full: 'Full body', upper: 'Upper body', lower: 'Legs', push: 'Push', pull: 'Pull', core: 'Core', custom: 'Just this day'};
+const EDIT: [StepId, string][] = [['place', 'Where I train, equipment, gym'], ['goal', 'Goal and experience'], ['about', 'Age, height, weight'], ['safety', 'Health and safety'], ['test', 'Fitness test']];
 
 const ExerciseRow: React.FC<{id: string; detail: string; note?: string; onInfo: () => void; action?: React.ReactNode}> = ({id, detail, note, onInfo, action}) => (
   <li className="py-2.5 flex items-center gap-3">
@@ -26,39 +25,6 @@ const ExerciseRow: React.FC<{id: string; detail: string; note?: string; onInfo: 
   </li>
 );
 
-/** Pick any exercises, filtered by muscle. Used for "My own" days and for a one-off workout. */
-const Picker: React.FC<{ids: string[]; onChange: (ids: string[]) => void; onInfo: (id: string) => void}> = ({ids, onChange, onInfo}) => {
-  const {training} = useTraining();
-  const [muscle, setMuscle] = useState('all');
-  const mine = new Set(P.usableExercises(training!.profile).map((e: any) => e.id));
-  const shown = (LIST as any[]).filter((e) => muscle === 'all' || e.pri[0] === muscle);
-  return (
-    <>
-      <div className="flex gap-2 overflow-x-auto pb-1">
-        {MUSCLE_FILTERS.map((m) => <Chip key={m} on={muscle === m} onClick={() => setMuscle(m)}>{m}</Chip>)}
-      </div>
-      <ul className="divide-y divide-slate-100 dark:divide-slate-800">
-        {shown.map((e) => {
-          const on = ids.includes(e.id);
-          const can = mine.has(e.id);
-          return (
-            <ExerciseRow key={e.id} id={e.id} onInfo={() => onInfo(e.id)}
-              detail={can ? `${e.pri.join(', ')}${e.need.length ? ` · ${e.need.join(', ')}` : ''}` : e.need.length ? `Needs ${e.need.join(', ')}` : 'Not advised for your injuries'}
-              action={
-                <button type="button" disabled={!can} aria-pressed={on} aria-label={`${on ? 'Remove' : 'Add'} ${e.name}`}
-                  onClick={() => onChange(on ? ids.filter((x) => x !== e.id) : [...ids, e.id])}
-                  className={`w-11 h-11 rounded-full border text-lg font-bold shrink-0 disabled:opacity-30 ${on ? 'bg-emerald-600 text-white border-emerald-600' : 'border-slate-200 dark:border-slate-700'}`}>
-                  {on ? '✓' : '+'}
-                </button>
-              }
-            />
-          );
-        })}
-      </ul>
-    </>
-  );
-};
-
 export const TrainingView: React.FC<{log: React.ReactNode}> = ({log}) => {
   const {training, history, patch, updateTraining, snapshot, now} = useTraining();
   const [tab, setTab] = useState<Tab>('today');
@@ -69,7 +35,9 @@ export const TrainingView: React.FC<{log: React.ReactNode}> = ({log}) => {
   const [minutes, setMinutes] = useState<number | null>(null);
   const [sore, setSore] = useState<string[]>([]);
   const [place, setPlace] = useState<'home' | 'gym' | null>(null);
-  const [swaps, setSwaps] = useState<Record<number, string>>({});
+  const [adding, setAdding] = useState(false);
+  const [workout, setWorkout] = useState(''); // the saved workout being edited
+  const [choosing, setChoosing] = useState<'' | 'workout' | 'day'>('');
   const [swapping, setSwapping] = useState<number | null>(null);
   const [anyway, setAnyway] = useState(false);
   const [editDay, setEditDay] = useState<number | null>(null);
@@ -94,7 +62,7 @@ export const TrainingView: React.FC<{log: React.ReactNode}> = ({log}) => {
     return (
       <div className="space-y-4">
         {title}
-        <Setup key={setup?.only ?? 'all'} only={setup?.only} onDone={(wasChange) => { setSetup(null); if (wasChange) { setChanged(true); setTab('week'); setSwaps({}); } }} />
+        <Setup key={setup?.only ?? 'all'} only={setup?.only} onDone={(wasChange) => { setSetup(null); if (wasChange) { setChanged(true); setTab('week'); patch({today: null}); } }} />
         {!training && (
           <button type="button" className={`${secondary} w-full`} onClick={() => setJustLog(true)}>Not now, I only want to log workouts</button>
         )}
@@ -110,7 +78,13 @@ export const TrainingView: React.FC<{log: React.ReactNode}> = ({log}) => {
   const shortNight = Boolean(lastSleep && lastSleep.durationMin < 360);
 
   const session: Session = P.buildSession(profile, training.plan, history, date, {minutes: minutes ?? undefined, sore, place: place ?? undefined}) as any;
-  if (!session.blocked) for (const [i, id] of Object.entries(swaps)) if (session.items[+i]) session.items[+i] = P.swapItem(profile, session.items[+i], id) as PlanItem;
+  const handMade = !session.blocked && training.today?.date === date ? training.today.items : null;
+  if (handMade) {
+    session.items = handMade;
+    session.minutes = P.estimate(handMade, session.warm, session.cool);
+  }
+  const setItems = (items: PlanItem[]) => patch({today: {date, items}});
+  const clearHandMade = () => patch({today: null});
 
   const start = (s: Session) => {
     const phase: Draft['phase'] = s.warm.length ? 'warm' : 'work';
@@ -118,17 +92,26 @@ export const TrainingView: React.FC<{log: React.ReactNode}> = ({log}) => {
     setPlaying(true);
   };
 
-  const startPicked = () => {
-    const items: PlanItem[] = picked.map((id) => {
-      const e = EX[id];
-      const last = [...history].reverse().flatMap((h) => h.items).find((x) => x.id === id);
-      return {id, fam: e.fam, sets: 3, target: last?.sets.at(-1)?.reps ?? e.range[0], rest: profile.goal === 'strength' ? 120 : 60, reason: '', temp: true, custom: true, weight: last?.sets.at(-1)?.weight ?? ''};
-    });
-    start({title: 'My workout', focus: '', planned: false, place: picked.some((id) => EX[id].need.includes('gym')) ? 'gym' : 'home', items, warm: [], cool: [], notes: []});
-    setPicked([]);
+  // starts any list of exercises right now, outside the weekly plan
+  const startList = (ids: string[], name: string) => {
+    const items = ids.filter((id) => EX[id]).map((id) => pickedItem(profile, id, history) as PlanItem);
+    start({title: name, focus: '', planned: false, place: ids.some((id) => EX[id]?.need.includes('gym')) ? 'gym' : 'home', items, warm: [], cool: [], notes: []});
   };
 
-  const tabs: [Tab, string][] = [['today', 'Today'], ['week', 'My week'], ['exercises', 'Exercises'], ['log', 'History']];
+  const mine = profile.myWorkouts ?? [];
+  const setMine = (change: (list: NonNullable<typeof profile.myWorkouts>) => NonNullable<typeof profile.myWorkouts>) =>
+    updateTraining((t): TrainingState => ({...t!, profile: {...t!.profile, myWorkouts: change(t!.profile.myWorkouts ?? [])}}));
+  const newWorkout = (ids: string[] = []) => {
+    const id = `w${Date.now()}`;
+    setMine((list) => [...list, {id, name: `My workout ${list.length + 1}`, ids}]);
+    setWorkout(id);
+    setPicked([]);
+    setTab('mine');
+  };
+  const blocked = P.screen(profile).blocked;
+  const blockedNote = blocked && <p className="text-sm text-rose-600 font-semibold">{P.screen(profile).message}</p>;
+
+  const tabs: [Tab, string][] = [['today', 'Today'], ['week', 'My week'], ['mine', 'My workouts'], ['exercises', 'Exercises'], ['log', 'History']];
 
   const todayTab = () => {
     if (session.blocked) return <div className={card}><p className="text-sm text-rose-600 font-semibold">{session.message}</p><button type="button" className={secondary} onClick={() => setSetup({only: 'safety'})}>Update my answers</button></div>;
@@ -164,7 +147,7 @@ export const TrainingView: React.FC<{log: React.ReactNode}> = ({log}) => {
               <div className="rounded-2xl bg-indigo-50 dark:bg-indigo-950/40 p-4 text-sm flex items-center gap-3">
                 <BedDouble className="w-5 h-5 shrink-0 text-indigo-500" />
                 <span className="flex-1">Short night. A lighter workout is fine today.</span>
-                <Chip on={minutes === 20} onClick={() => setMinutes(minutes === 20 ? null : 20)}>20 min</Chip>
+                <Chip on={minutes === 20} onClick={() => { setMinutes(minutes === 20 ? null : 20); clearHandMade(); }}>20 min</Chip>
               </div>
             )}
             {tired && (
@@ -174,6 +157,16 @@ export const TrainingView: React.FC<{log: React.ReactNode}> = ({log}) => {
                 <div className="flex gap-2 mt-3">
                   <button type="button" className={`${secondary} flex-1`} onClick={() => patch((t) => ({plan: {...t.plan, easyUntil: P.addDays(date, 6)}}))}>Easier week</button>
                   <button type="button" className={`${secondary} flex-1`} onClick={() => patch((t) => ({plan: {...t.plan, declinedOn: date}}))}>No thanks</button>
+                </div>
+              </div>
+            )}
+            {training.plan.offer && (
+              <div className={card}>
+                <b>Your workouts are going well.</b>
+                <p className={muted}>Do you want them 5 minutes longer?</p>
+                <div className="flex gap-2 mt-3">
+                  <button type="button" className={`${secondary} flex-1`} onClick={() => patch((t) => ({plan: {...t.plan, bonus: (t.plan.bonus || 0) + 5, offer: false}}))}>Yes, add 5 min</button>
+                  <button type="button" className={`${secondary} flex-1`} onClick={() => patch((t) => ({plan: {...t.plan, offer: false}}))}>Keep as is</button>
                 </div>
               </div>
             )}
@@ -194,6 +187,9 @@ export const TrainingView: React.FC<{log: React.ReactNode}> = ({log}) => {
                   </button>
                 </motion.div>
                 {session.message && <p className={muted}>{session.message}</p>}
+                {(session.minutes ?? 0) > (minutes ?? chosenMin) + 5 && (
+                  <p className="text-sm font-semibold text-amber-700 dark:text-amber-400">About {session.minutes} min, you chose {minutes ?? chosenMin}. Remove an exercise to make it shorter.</p>
+                )}
                 {session.notes.map((n) => <p key={n} className="text-sm rounded-xl bg-slate-100 dark:bg-slate-800 p-3">{n}</p>)}
                 <button type="button" aria-expanded={adjust} className={`${secondary} w-full inline-flex items-center justify-center gap-2`} onClick={() => setAdjust(!adjust)}>
                   Less time or sore today? <ChevronDown className={`w-4 h-4 transition ${adjust ? 'rotate-180' : ''}`} />
@@ -202,15 +198,15 @@ export const TrainingView: React.FC<{log: React.ReactNode}> = ({log}) => {
                   <div className={`${card} space-y-3`}>
                     <p className="text-sm font-semibold">Time I have today</p>
                     <div className="flex flex-wrap gap-2">
-                      {[15, 20, 30, 45].map((m) => <Chip key={m} on={minutes === m} onClick={() => setMinutes(minutes === m ? null : m)}>{m} min</Chip>)}
+                      {[15, 20, 30, 45].map((m) => <Chip key={m} on={minutes === m} onClick={() => { setMinutes(minutes === m ? null : m); clearHandMade(); }}>{m} min</Chip>)}
                     </div>
                     <p className="text-sm font-semibold">I’m sore</p>
                     <div className="flex flex-wrap gap-2">
-                      {[['legs', 'Legs'], ['upper', 'Arms or chest'], ['back', 'Back'], ['core', 'Core']].map(([k, v]) => <Chip key={k} on={sore.includes(k)} onClick={() => setSore(sore.includes(k) ? sore.filter((x) => x !== k) : [...sore, k])}>{v}</Chip>)}
+                      {[['legs', 'Legs'], ['upper', 'Arms or chest'], ['back', 'Back'], ['core', 'Core']].map(([k, v]) => <Chip key={k} on={sore.includes(k)} onClick={() => { setSore(sore.includes(k) ? sore.filter((x) => x !== k) : [...sore, k]); clearHandMade(); }}>{v}</Chip>)}
                     </div>
                     {profile.place === 'both' && (
                       <div className="flex gap-2">
-                        {(['home', 'gym'] as const).map((k) => <Chip key={k} on={session.place === k} onClick={() => { setPlace(k); setSwaps({}); }}>{k === 'gym' ? 'Gym' : 'Home'}</Chip>)}
+                        {(['home', 'gym'] as const).map((k) => <Chip key={k} on={session.place === k} onClick={() => { setPlace(k); clearHandMade(); }}>{k === 'gym' ? 'Gym' : 'Home'}</Chip>)}
                       </div>
                     )}
                   </div>
@@ -220,10 +216,20 @@ export const TrainingView: React.FC<{log: React.ReactNode}> = ({log}) => {
                     <ExerciseRow key={`${i}-${it.id}`} id={it.id} onInfo={() => setInfo(it.id)}
                       detail={`${it.sets} × ${it.target} ${unitOf(it.id)}${EX[it.id].side ? ' each side' : ''}${it.weight ? ` · ${it.weight} kg` : ''}`}
                       note={it.reason}
-                      action={<button type="button" aria-label={`Swap ${EX[it.id].name}`} className={secondary} onClick={() => setSwapping(i)}><ArrowLeftRight className="w-4 h-4" /></button>}
+                      action={
+                        <div className="flex gap-1.5 shrink-0">
+                          <button type="button" aria-label={`Swap ${EX[it.id].name}`} className={`${secondary} !px-3`} onClick={() => setSwapping(i)}><ArrowLeftRight className="w-4 h-4" /></button>
+                          <button type="button" aria-label={`Remove ${EX[it.id].name} from today`} disabled={session.items.length < 2} className={`${secondary} !px-3 disabled:opacity-30`} onClick={() => setItems(session.items.filter((_, x) => x !== i))}><X className="w-4 h-4" /></button>
+                        </div>
+                      }
                     />
                   ))}
                 </ul>
+                <button type="button" className={`${secondary} w-full inline-flex items-center justify-center gap-2`} onClick={() => setAdding(true)}><Plus className="w-4 h-4" /> Add exercises</button>
+                <div className={card}><Balance ids={session.items.map((it) => it.id)} /></div>
+                {handMade && (
+                  <p className={muted}>Changed for today only. <button type="button" className="font-bold underline" onClick={clearHandMade}>Undo my changes</button></p>
+                )}
                 <p className={muted}>Targets start at your level and change after each workout. Plus {session.warm.length} warm-up and {session.cool.length} cool-down moves.</p>
               </>
             )}
@@ -233,13 +239,38 @@ export const TrainingView: React.FC<{log: React.ReactNode}> = ({log}) => {
     );
   };
 
+  const chosenMin = P.targetMinutes(profile, training.plan);
+  const setProfile = (change: Partial<typeof profile>, plan?: object) =>
+    updateTraining((t): TrainingState => ({...t!, today: null, profile: {...t!.profile, ...change}, plan: {...t!.plan, ...plan}}));
+  const toggleDay = (day: number) => {
+    const days = profile.days.includes(day) ? profile.days.filter((x) => x !== day) : [...profile.days, day].sort((a, b) => a - b);
+    if (days.length >= 1 && days.length <= 6) setProfile({days});
+  };
+
   const layout = P.weekLayout(profile.days);
-  const setDay = (day: number, type: string, ids?: string[]) =>
-    updateTraining((t): TrainingState => ({...t!, profile: {...t!.profile, dayPlans: {...t!.profile.dayPlans, [day]: {type, ids}}}}));
+  const setDay = (day: number, type: string, ids?: string[], wid?: string) => {
+    updateTraining((t): TrainingState => ({...t!, today: null, profile: {...t!.profile, dayPlans: {...t!.profile.dayPlans, [day]: {type, ...(ids ? {ids} : {}), ...(wid ? {wid} : {})}}}}));
+  };
 
   const weekTab = () => (
     <div className="space-y-4">
       {changed && <div className="rounded-2xl bg-emerald-50 dark:bg-emerald-950/40 p-4 text-sm font-semibold">Saved. This is your week now.</div>}
+      <div className={`${card} space-y-3`}>
+        <p className="text-sm font-bold">Training days <span className="font-normal text-slate-500">(1 to 6)</span></p>
+        <div className="grid grid-cols-7 gap-1">
+          {[0, 1, 2, 3, 4, 5, 6].map((d) => (
+            <button type="button" key={d} aria-pressed={profile.days.includes(d)} aria-label={`Train on ${P.DAY[d]}`} onClick={() => toggleDay(d)}
+              className={`min-h-[44px] rounded-xl border text-xs font-bold ${profile.days.includes(d) ? 'bg-emerald-600 border-emerald-600 text-white' : 'border-slate-200 dark:border-slate-700'}`}>{P.DAY[d].slice(0, 2)}</button>
+          ))}
+        </div>
+        <p className="text-sm font-bold">Workout length</p>
+        <div className="flex flex-wrap gap-2">
+          {[15, 20, 30, 45, 60].map((m) => <Chip key={m} on={profile.minutes === m} onClick={() => setProfile({minutes: m}, {bonus: 0, offer: false, fine: 0})}>{m} min</Chip>)}
+        </div>
+        {chosenMin > profile.minutes && (
+          <p className={muted}>+{chosenMin - profile.minutes} min added after good workouts. <button type="button" className="font-bold underline" onClick={() => setProfile({}, {bonus: 0, fine: 0})}>Remove</button></p>
+        )}
+      </div>
       <p className={muted}>This repeats every week. Tap a day to choose what you train on it.</p>
       {layout.map((l: any, i: number) => {
         const preview: any = P.buildSession(profile, training.plan, [], P.addDays('2024-01-01', l.day), {index: i});
@@ -249,15 +280,12 @@ export const TrainingView: React.FC<{log: React.ReactNode}> = ({log}) => {
             <CalendarDays className="w-5 h-5 text-emerald-600 shrink-0" />
             <span className="flex-1 min-w-0">
               <span className="block font-bold">{P.DAY[l.day]} · {preview.title}</span>
-              <span className="block text-xs text-slate-500">{preview.blocked ? '' : `About ${preview.minutes} min · ${preview.place === 'gym' ? 'Gym' : 'Home'} · ${TYPES[chosen]}`}</span>
+              <span className="block text-xs text-slate-500">{preview.blocked ? '' : `About ${preview.minutes} min · ${preview.place === 'gym' ? 'Gym' : 'Home'} · ${TYPES[chosen] ?? 'My workout'}`}</span>
               <span className="block text-xs text-slate-500 truncate">{preview.items.map((x: PlanItem) => EX[x.id].name).join(', ')}</span>
             </span>
           </button>
         );
       })}
-      <button type="button" className={`${secondary} w-full inline-flex items-center justify-center gap-2`} onClick={() => setEditing(true)}>
-        <Settings2 className="w-4 h-4" /> Change my answers
-      </button>
     </div>
   );
 
@@ -272,6 +300,7 @@ export const TrainingView: React.FC<{log: React.ReactNode}> = ({log}) => {
         <h2 className="text-lg font-bold pr-12">{P.DAY[day]}</h2>
         <div className="flex flex-wrap gap-2">
           {Object.entries(TYPES).map(([k, v]) => <Chip key={k} on={plan.type === k} onClick={() => setDay(day, k, k === 'custom' ? plan.ids ?? suggested() : plan.ids)}>{v}</Chip>)}
+          {mine.filter((w) => w.ids.length).map((w) => <Chip key={w.id} on={plan.type === 'saved' && plan.wid === w.id} onClick={() => setDay(day, 'saved', plan.ids, w.id)}>★ {w.name}</Chip>)}
         </div>
         {profile.place === 'both' && (
           <div className="flex gap-2">
@@ -280,8 +309,9 @@ export const TrainingView: React.FC<{log: React.ReactNode}> = ({log}) => {
         )}
         {plan.type === 'custom' && (
           <>
-            <p className={muted}>{plan.ids?.length ?? 0} chosen, done in the order you add them. We started you with a suggestion.</p>
-            <Picker ids={plan.ids ?? []} onChange={(ids) => setDay(day, 'custom', ids)} onInfo={setInfo} />
+            <ul className="text-sm list-disc pl-5">{(plan.ids ?? []).map((id) => <li key={id}>{EX[id]?.name}</li>)}</ul>
+            <Balance ids={plan.ids ?? []} />
+            <button type="button" className={`${secondary} w-full`} onClick={() => setChoosing('day')}>Choose exercises</button>
           </>
         )}
         <button type="button" className={primary} onClick={() => setEditDay(null)}>Done</button>
@@ -289,24 +319,77 @@ export const TrainingView: React.FC<{log: React.ReactNode}> = ({log}) => {
     );
   };
 
+  const mineTab = () => (
+    <div className="space-y-4">
+      <p className={muted}>Build your own workouts. Start one any time, or put it on one of your training days.</p>
+      {blockedNote}
+      <button type="button" className={primary} onClick={() => newWorkout()}>New workout</button>
+      {mine.map((w) => (
+        <div key={w.id} className={`${card} space-y-3`}>
+          <div className="flex items-center gap-2">
+            <input aria-label="Workout name" value={w.name} maxLength={40}
+              onChange={(e) => { const name = e.target.value; setMine((list) => list.map((x) => (x.id === w.id ? {...x, name} : x))); }}
+              className="flex-1 min-w-0 rounded-xl border border-slate-200 dark:border-slate-700 bg-transparent px-3 py-2 text-base font-bold" />
+            <button type="button" aria-label={`Delete ${w.name}`} className={`${secondary} !px-3 text-rose-600`} onClick={() => setWorkout(workout === `del${w.id}` ? '' : `del${w.id}`)}><Trash2 className="w-4 h-4" /></button>
+          </div>
+          {workout === `del${w.id}` && (
+            <div className="flex items-center gap-2 text-sm font-semibold">
+              <span className="flex-1">Delete this workout?</span>
+              <button type="button" className={secondary} onClick={() => setWorkout('')}>No</button>
+              <button type="button" className={`${secondary} text-rose-600`} onClick={() => { setMine((list) => list.filter((x) => x.id !== w.id)); setWorkout(''); }}>Yes</button>
+            </div>
+          )}
+          <p className={muted}>{w.ids.length ? w.ids.map((id) => EX[id]?.name).join(', ') : 'No exercises yet.'}</p>
+          {w.ids.length > 0 && <Balance ids={w.ids} />}
+          {w.ids.length > 0 && (() => {
+            const about = P.estimate(w.ids.filter((id) => EX[id]).map((id) => pickedItem(profile, id, history)), [], []);
+            return <p className={`text-xs font-semibold ${about > chosenMin + 5 ? 'text-amber-700 dark:text-amber-400' : 'text-slate-500'}`}>About {about} min{about > chosenMin + 5 ? `, you chose ${chosenMin}` : ''}</p>;
+          })()}
+          <div className="flex gap-2">
+            <button type="button" className={`${secondary} flex-1`} onClick={() => { setWorkout(w.id); setChoosing('workout'); }}>Choose exercises</button>
+            <button type="button" className={`${secondary} flex-1 disabled:opacity-30`} disabled={!w.ids.length || blocked || Boolean(training.draft)} onClick={() => startList(w.ids, w.name)}>Start</button>
+          </div>
+          {w.ids.length > 0 && (
+            <div className="flex flex-wrap gap-2 items-center">
+              <span className="text-xs font-semibold text-slate-500">Use on:</span>
+              {layout.map((l: any) => {
+                const on = profile.dayPlans?.[l.day]?.type === 'saved' && profile.dayPlans[l.day].wid === w.id;
+                return <Chip key={l.day} on={on} onClick={() => setDay(l.day, on ? 'auto' : 'saved', profile.dayPlans?.[l.day]?.ids, on ? undefined : w.id)}>{P.DAY[l.day].slice(0, 3)}</Chip>;
+              })}
+            </div>
+          )}
+        </div>
+      ))}
+    </div>
+  );
+
   return (
     <div className="space-y-4">
-      {title}
-      <div role="tablist" className="grid grid-cols-4 gap-1 bg-slate-100 dark:bg-slate-800 p-1 rounded-2xl">
+      <div className="flex items-center justify-between">
+        {title}
+        <button type="button" aria-label="My training details" className={`${secondary} !px-3`} onClick={() => setEditing(true)}><UserRound className="w-5 h-5" /></button>
+      </div>
+      <div role="tablist" className="grid grid-cols-5 gap-1 bg-slate-100 dark:bg-slate-800 p-1 rounded-2xl">
         {tabs.map(([k, v]) => (
-          <button key={k} type="button" role="tab" aria-selected={tab === k} onClick={() => { setTab(k); setChanged(false); }} className={`min-h-[42px] rounded-xl text-xs font-bold ${tab === k ? 'bg-white dark:bg-slate-900 shadow-sm text-emerald-700 dark:text-emerald-400' : 'text-slate-600 dark:text-slate-300'}`}>{v}</button>
+          <button key={k} type="button" role="tab" aria-selected={tab === k} onClick={() => { setTab(k); setChanged(false); }} className={`min-h-[42px] rounded-xl text-[11px] leading-tight font-bold ${tab === k ? 'bg-white dark:bg-slate-900 shadow-sm text-emerald-700 dark:text-emerald-400' : 'text-slate-600 dark:text-slate-300'}`}>{v}</button>
         ))}
       </div>
 
       {tab === 'today' && todayTab()}
       {tab === 'week' && weekTab()}
+      {tab === 'mine' && mineTab()}
       {tab === 'exercises' && (
         <div className={`${card} space-y-3`}>
-          <p className={muted}>Home and gym together. Tap a picture to see how, or + to build a workout for right now.</p>
-          <Picker ids={picked} onChange={setPicked} onInfo={setInfo} />
-          {picked.length > 0 && !training.draft && (
-            <div className="sticky bottom-20">
-              <button type="button" className={`${primary} inline-flex items-center justify-center gap-2`} onClick={startPicked}><Plus className="w-5 h-5" /> Start {picked.length} exercise{picked.length > 1 ? 's' : ''}</button>
+          <p className={muted}>Every exercise, home and gym. Tap a picture to see how, or + to choose.</p>
+          {blockedNote}
+          <ExerciseList chosen={picked} onToggle={(id) => setPicked((now) => (now.includes(id) ? now.filter((x) => x !== id) : [...now, id]))} />
+          {picked.length > 0 && (
+            <div className="sticky bottom-[calc(4.25rem+env(safe-area-inset-bottom))] md:bottom-3 rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 p-3 shadow-xl space-y-2">
+              <Balance ids={picked} />
+              <div className="flex gap-2">
+                <button type="button" className={`${secondary} flex-1`} onClick={() => newWorkout(picked)}>Save as workout</button>
+                <button type="button" className={`${primary} flex-1`} disabled={blocked || Boolean(training.draft)} onClick={() => { startList(picked, 'My workout'); setPicked([]); }}>Start {picked.length}</button>
+              </div>
             </div>
           )}
         </div>
@@ -316,17 +399,34 @@ export const TrainingView: React.FC<{log: React.ReactNode}> = ({log}) => {
       {editDay !== null && dayEditor()}
       {editing && (
         <Sheet onClose={() => setEditing(false)}>
-          <h2 className="text-lg font-bold pr-12 inline-flex items-center gap-2"><Trophy className="w-5 h-5 text-emerald-600" /> What do you want to change?</h2>
+          <h2 className="text-lg font-bold pr-12">My training details</h2>
           {EDIT.map(([id, label]) => <button key={id} type="button" className={`${secondary} w-full text-left`} onClick={() => { setEditing(false); setSetup({only: id}); }}>{label}</button>)}
         </Sheet>
       )}
       {swapping !== null && session.items[swapping] && (
-        <Sheet onClose={() => setSwapping(null)}>
-          <h2 className="text-lg font-bold pr-12">Swap for today</h2>
-          {P.swapOptions(profile, session.items[swapping], session).map((e: any) => (
-            <button key={e.id} type="button" className={`${secondary} w-full text-left`} onClick={() => { setSwaps({...swaps, [swapping]: e.id}); setSwapping(null); }}>{e.name}</button>
-          ))}
-        </Sheet>
+        <Picker single title={`Swap ${EX[session.items[swapping].id].name}`}
+          taken={session.items.filter((_, i) => i !== swapping).map((it) => it.id)}
+          doneLabel={(n) => (n ? 'Swap' : 'Choose one')}
+          onClose={() => setSwapping(null)}
+          onDone={([id]) => {
+            if (id && id !== session.items[swapping].id) setItems(session.items.map((it, i) => (i === swapping ? (P.swapItem(profile, it, id) as PlanItem) : it)));
+            setSwapping(null);
+          }} />
+      )}
+      {adding && (
+        <Picker title="Add to today" taken={session.items.map((it) => it.id)} doneLabel={(n) => `Add ${n}`}
+          onClose={() => setAdding(false)}
+          onDone={(ids) => { setItems([...session.items, ...ids.map((id) => pickedItem(profile, id, history) as PlanItem)]); setAdding(false); }} />
+      )}
+      {choosing === 'workout' && (
+        <Picker title={mine.find((w) => w.id === workout)?.name ?? 'My workout'} initial={mine.find((w) => w.id === workout)?.ids}
+          onClose={() => setChoosing('')}
+          onDone={(ids) => { setMine((list) => list.map((w) => (w.id === workout ? {...w, ids} : w))); setChoosing(''); }} />
+      )}
+      {choosing === 'day' && editDay !== null && (
+        <Picker title={P.DAY[editDay]} initial={profile.dayPlans?.[editDay]?.ids}
+          onClose={() => setChoosing('')}
+          onDone={(ids) => { setDay(editDay, 'custom', ids); setChoosing(''); }} />
       )}
       {info && <ExerciseInfo id={info} onClose={() => setInfo('')} />}
       {playing && training.draft && <Player onClose={() => setPlaying(false)} />}

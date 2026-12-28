@@ -120,7 +120,6 @@ export const WaterView: React.FC<WaterViewProps> = ({onOpenSettings}) => {
     defaultCup,
     pace,
     cutoffStatus,
-    streak,
     nextReminderInMin,
     isReminderPaused,
     logDrink,
@@ -430,9 +429,6 @@ export const WaterView: React.FC<WaterViewProps> = ({onOpenSettings}) => {
                     {lastHydrationLog
                       ? `Last sip ${formatTimeAgo(lastHydrationLog.timestamp, now)} · ${lastDrinkObj?.name ?? 'Drink'}`
                       : 'Ready for your first sip today'}
-                  </span>
-                  <span className="text-xs font-mono-tabular text-sky-100">
-                    Streak {streak.currentStreak}d
                   </span>
                 </div>
 

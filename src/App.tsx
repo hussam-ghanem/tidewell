@@ -19,13 +19,29 @@ import {StatsView} from './components/StatsView';
 import {SettingsModal} from './components/SettingsModal';
 import {OnboardingModal} from './components/OnboardingModal';
 import {OfflineIndicator, PWAInstallButton} from './components/PWAInstallBanner';
+import {autoBackup} from './utils/driveAccount';
 import {setNativeAtHomeRoot} from './utils/nativeWidgetBridge';
 
 type AppTab = 'home' | 'water' | 'sleep' | 'workouts' | 'stats';
 type SettingsTab = 'profile' | 'drinks' | 'reminders' | 'backup';
 
 const AppShell: React.FC = () => {
-  const {snapshot, defaultCup, logDrink, toggleTheme, toast, dismissToast} = useWellness();
+  const {snapshot, defaultCup, logDrink, toggleTheme, toast, dismissToast, exportBackup} = useWellness();
+  const backupRef = useRef<() => void>(() => {});
+  backupRef.current = () =>
+    void autoBackup(exportBackup, snapshot.hydrationLogs.length + snapshot.sleepSessions.length + snapshot.workouts.length > 0);
+  // automatic Google backup: checked when the app is opened or brought back
+  useEffect(() => {
+    const check = () => {
+      if (document.visibilityState === 'visible') backupRef.current();
+    };
+    const id = window.setTimeout(check, 4000);
+    document.addEventListener('visibilitychange', check);
+    return () => {
+      window.clearTimeout(id);
+      document.removeEventListener('visibilitychange', check);
+    };
+  }, []);
   const [activeTab, setActiveTab] = useState<AppTab>(() => {
     if (typeof window !== 'undefined') {
       const tab = new URLSearchParams(window.location.search).get('tab');

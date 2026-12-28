@@ -86,3 +86,17 @@
     animation: none;
   }
 }
+
+/* on/off switches in Settings instead of small tick boxes */
+[aria-label='Settings page'] input[type='checkbox'] {
+  appearance: none;
+  flex-shrink: 0;
+  width: 44px;
+  height: 26px;
+  border-radius: 999px;
+  background: radial-gradient(circle at 13px 13px, #fff 10px, transparent 10.5px) #94a3b8;
+  cursor: pointer;
+}
+[aria-label='Settings page'] input[type='checkbox']:checked {
+  background: radial-gradient(circle at 31px 13px, #fff 10px, transparent 10.5px) #0284c7;
+}

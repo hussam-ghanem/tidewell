@@ -1,6 +1,7 @@
 import React, {useEffect, useRef, useState} from 'react';
-import {Volume2, VolumeX, X} from 'lucide-react';
+import {Info, Volume2, VolumeX, X} from 'lucide-react';
 import * as P from '../../training/planner.js';
+import {Picker} from './Picker';
 import type {Draft, SetResult} from '../../training/types';
 import {computeSimpleWorkoutBoostMl} from '../../utils/wellnessEngine';
 import {Anim, EX, ExerciseInfo, Sheet, muted, primary, secondary, unitOf, useTraining} from './common';
@@ -12,8 +13,13 @@ export const Player: React.FC<{onClose: () => void}> = ({onClose}) => {
   const {training, patch, history, saveWorkout, snapshot} = useTraining();
   const d = training!.draft;
   const voice = training!.voice;
-  const [left, setLeft] = useState<number | null>(null);
-  const [endsAt, setEndsAt] = useState<number | null>(null);
+  const [left, setLeft] = useState<number | null>(null); // rest countdown
+  // stopwatch for warm-up, cool-down and holds: time already counted, plus since when it is running
+  const [clock, setClock] = useState<{acc: number; since: number | null}>({acc: 0, since: null});
+  const [elapsed, setElapsed] = useState(0);
+  const [side, setSide] = useState(0);
+  const firstSide = useRef(0);
+  const announced = useRef('');
   const [reps, setReps] = useState(0);
   const [kg, setKg] = useState<number | ''>('');
   const [menu, setMenu] = useState<'' | 'exit' | 'hurt' | 'swap' | 'info'>('');
@@ -27,38 +33,78 @@ export const Player: React.FC<{onClose: () => void}> = ({onClose}) => {
 
   useEffect(() => { void keepAwake(true); return () => { stopCount(); void keepAwake(false); }; }, []);
 
-  // fresh inputs for every set
+  const list = d?.phase === 'warm' ? d.session.warm : d?.session.cool;
+  const move = d && (d.phase === 'warm' || d.phase === 'cool') ? list?.[d.w] : null;
+  const hold = d?.phase === 'work' && ex?.mode === 'time';
+  const twoSides = move ? Boolean((move as any).sides) : Boolean(hold && ex?.side);
+  const target = move ? (twoSides ? move.sec / 2 : move.sec) : item?.target ?? 0;
+  const running = clock.since !== null;
+
+  const resetClock = () => { setClock({acc: 0, since: null}); setElapsed(0); announced.current = ''; };
+  const resetStep = () => { resetClock(); setSide(0); firstSide.current = 0; };
+  // second side: five seconds to get into position, then it starts by itself
+  const switchSide = () => {
+    setSide(1); announced.current = ''; setElapsed(-5); setClock({acc: -5000, since: Date.now()});
+    speak('Switch sides.', voice);
+  };
+  const toggleClock = () => {
+    if (running) setClock((c) => ({acc: c.acc + Date.now() - c.since!, since: null}));
+    else { if (!clock.acc) speak(move ? move.name : 'Go.', voice); setClock((c) => ({...c, since: Date.now()})); }
+  };
+
+  // fresh inputs for every set and every move
   useEffect(() => {
     stopCount();
-    setEndsAt(null);
-    setLeft(null);
+    resetStep();
     if (!d || !item) return;
     const done = d.results[d.i].sets.filter((s) => !s.skipped);
     const before = [...history].reverse().flatMap((h) => h.items).find((x) => x.id === item.id);
     setReps(item.target);
     setKg(done.at(-1)?.weight ?? (item.weight || before?.sets.at(-1)?.weight || ''));
-  }, [d?.i, d?.s, item?.id]);
+  }, [d?.i, d?.s, d?.w, d?.phase, item?.id]);
 
-  // one clock for rest, warm-up and timed sets
-  const clockEnd = d?.phase === 'rest' ? d.restEndsAt ?? null : endsAt;
   useEffect(() => {
-    if (!clockEnd) return setLeft(null);
+    if (clock.since === null) return;
+    const tick = () => setElapsed((clock.acc + Date.now() - clock.since!) / 1000);
+    tick();
+    const t = window.setInterval(tick, 200);
+    return () => window.clearInterval(t);
+  }, [clock]);
+
+  // what happens as the stopwatch passes the target
+  useEffect(() => {
+    if (!running || (!move && !hold)) return;
+    const remaining = Math.ceil(target - elapsed);
+    const mark = `${side}:${remaining}`;
+    if (announced.current === mark) return;
+    if (remaining > 0 && remaining <= 3 && elapsed >= 0) { announced.current = mark; speak(String(remaining), voice); }
+    if (remaining > 0 || announced.current === `${side}:done`) return;
+    announced.current = `${side}:done`;
+    if (hold) speak('Target reached. Keep going if you can.', voice);
+    else if (twoSides && side === 0) switchSide();
+    else { speak('Well done.', voice); nextMove(); }
+  }, [elapsed]);
+
+  // rest countdown: when it ends, the exercise comes up even if its instructions were open
+  const restEnd = d?.phase === 'rest' ? d.restEndsAt ?? null : null;
+  useEffect(() => {
+    if (!restEnd) return setLeft(null);
     let last = -1;
     const tick = () => {
-      const s = Math.max(0, Math.ceil((clockEnd - Date.now()) / 1000));
+      const s = Math.max(0, Math.ceil((restEnd - Date.now()) / 1000));
       setLeft(s);
       if (s !== last && s > 0 && s <= 3) speak(String(s), voice);
       last = s;
       if (s > 0) return;
       window.clearInterval(t);
-      if (d?.phase === 'rest') { speak(`Go. ${ex?.name}.`, voice); update({phase: 'work', restEndsAt: undefined}); }
-      else if (d?.phase === 'work') { speak('Time. Well done.', voice); setEndsAt(null); confirmSet(reps); }
-      else { setEndsAt(null); nextMove(); }
+      speak(`Go. ${ex?.name}.`, voice);
+      setMenu('');
+      update({phase: 'work', restEndsAt: undefined});
     };
     const t = window.setInterval(tick, 250);
     tick();
     return () => window.clearInterval(t);
-  }, [clockEnd, d?.phase]);
+  }, [restEnd]);
 
   if (!d) return null;
 
@@ -97,12 +143,23 @@ export const Player: React.FC<{onClose: () => void}> = ({onClose}) => {
     if (lastSet && results[d.i].sets.some((s) => !s.skipped)) update({results, phase: 'effort'});
     else advance(results, false);
   };
+  // one set fewer and longer rests for what is left of today; the plan itself is not changed
+  const lighten = () => update({
+    beforeTired: d.session.items,
+    session: {...d.session, items: d.session.items.map((it, k) => (k < d.i ? it : {...it, sets: Math.max(k === d.i ? d.s + 1 : 1, it.sets - 1), rest: it.rest + 15, tired: true}))},
+    restEndsAt: d.restEndsAt ? d.restEndsAt + 15000 : undefined,
+  });
+  const unlighten = () => update({
+    beforeTired: undefined,
+    session: {...d.session, items: d.beforeTired!},
+    restEndsAt: d.restEndsAt ? d.restEndsAt - 15000 : undefined,
+  });
+
   const rate = (effort: 'easy' | 'good' | 'hard') =>
     advance(d.results.map((r, i) => (i === d.i ? {sets: r.sets.map((s) => ({...s, effort}))} : r)), true);
 
   function nextMove() {
     const list = d!.phase === 'warm' ? d!.session.warm : d!.session.cool;
-    setEndsAt(null);
     if (d!.w + 1 < list.length) update({w: d!.w + 1});
     else update({w: 0, phase: d!.phase === 'warm' ? (d!.session.items.length ? 'work' : 'summary') : 'summary'});
   }
@@ -118,6 +175,22 @@ export const Player: React.FC<{onClose: () => void}> = ({onClose}) => {
       if (n >= reps) stopCount();
     }, each);
   };
+
+  const picture = (
+    <button type="button" onClick={() => setMenu('info')} aria-label="How to do it" className="relative block w-full max-w-[280px] mx-auto">
+      {ex && <Anim anim={ex.anim} label={ex.name} />}
+      <span className="absolute right-2 top-2 w-9 h-9 rounded-full bg-white/95 text-slate-800 shadow flex items-center justify-center"><Info className="w-5 h-5" /></span>
+    </button>
+  );
+  const clockButtons = (big: boolean) => (
+    <div className="flex gap-2">
+      <button type="button" className={big ? `${primary} flex-1` : `${secondary} flex-1`} onClick={toggleClock}>{running ? 'Pause' : clock.acc ? 'Resume' : 'Start'}</button>
+      <button type="button" className={`${secondary} flex-1`} onClick={resetClock}>Reset</button>
+    </div>
+  );
+  const counted = Math.max(0, Math.floor(elapsed));
+  const reached = counted >= target && counted > 0;
+  const sideName = side === 0 ? 'Left side' : 'Right side';
 
   const anyDone = d.results.some((r) => r.sets.some((s) => !s.skipped));
   const finish = () => {
@@ -166,20 +239,21 @@ export const Player: React.FC<{onClose: () => void}> = ({onClose}) => {
         <button type="button" className={primary} onClick={close}>Close</button>
       </>
     );
-  } else if (d.phase === 'warm' || d.phase === 'cool') {
-    const list = d.phase === 'warm' ? d.session.warm : d.session.cool;
-    const move = list[d.w];
-    title = `${d.phase === 'warm' ? 'Warm-up' : 'Cool-down'} ${d.w + 1} of ${list.length}`;
+  } else if (move) {
+    title = `${d.phase === 'warm' ? 'Warm-up' : 'Cool-down'} ${d.w + 1} of ${list!.length}`;
     body = (
       <>
         <Anim anim={move.anim} label={move.name} />
         <h2 className="text-xl font-bold text-center">{move.name}</h2>
         <p className={`${muted} text-center`}>{move.tip}</p>
-        <p className="text-5xl font-extrabold text-center font-mono-tabular">{left ?? move.sec}</p>
-        <button type="button" className={primary} onClick={() => (endsAt ? nextMove() : (speak(move.name, voice), setEndsAt(Date.now() + move.sec * 1000)))}>{endsAt ? 'Next' : 'Start timer'}</button>
+        {twoSides && <p className="text-center text-sm font-bold text-emerald-700 dark:text-emerald-400">{sideName}</p>}
+        <p className="text-5xl font-extrabold text-center font-mono-tabular" aria-label="Time left">
+          {elapsed < 0 ? <><span className="text-base font-semibold">Get ready </span>{Math.ceil(-elapsed)}</> : Math.max(0, Math.ceil(target - elapsed))}
+        </p>
+        {clockButtons(true)}
         <div className="flex gap-2">
-          <button type="button" className={`${secondary} flex-1`} onClick={nextMove}>Skip this</button>
-          <button type="button" className={`${secondary} flex-1`} onClick={() => { setEndsAt(null); update({w: 0, phase: d.phase === 'warm' ? 'work' : 'summary'}); }}>Skip all</button>
+          <button type="button" className={`${secondary} flex-1`} onClick={nextMove}>Next</button>
+          <button type="button" className={`${secondary} flex-1`} onClick={() => update({w: 0, phase: d.phase === 'warm' ? 'work' : 'summary'})}>Skip all</button>
         </div>
       </>
     );
@@ -187,22 +261,25 @@ export const Player: React.FC<{onClose: () => void}> = ({onClose}) => {
     title = `Set ${d.s + 1} of ${item.sets} · ${doneCount}/${total} done`;
     body = (
       <>
-        <Anim anim={ex.anim} label={ex.name} />
+        {picture}
         <h2 className="text-xl font-bold text-center">{ex.name}</h2>
+        {hold && twoSides && <p className="text-center text-sm font-bold text-emerald-700 dark:text-emerald-400">{sideName}</p>}
         <p className="text-5xl font-extrabold text-center font-mono-tabular">
-          {left ?? item.target}<span className="text-base font-semibold"> {unitOf(item.id)}{ex.side ? ' each side' : ''}</span>
+          {!hold ? item.target : elapsed < 0 ? Math.ceil(-elapsed) : reached ? counted : Math.ceil(target - elapsed)}
+          <span className="text-base font-semibold"> {hold && elapsed < 0 ? 'get ready' : unitOf(item.id)}{ex.side && !hold ? ' each side' : ''}</span>
         </p>
+        {hold && reached && <p className="text-center text-sm font-bold text-emerald-700 dark:text-emerald-400">Target of {target} s reached. Stop when you want.</p>}
+        {hold && clockButtons(false)}
         {item.reason && <p className={`${muted} text-center`}>{item.reason}</p>}
         <div className="flex gap-3">
-          {stepper(ex.mode === 'time' ? 'Seconds done' : 'Reps done', reps, setReps, ex.mode === 'time' ? 5 : 1)}
+          {!(hold && clock.acc + (running ? 1 : 0)) && stepper(ex.mode === 'time' ? 'Seconds done' : 'Reps done', reps, setReps, ex.mode === 'time' ? 5 : 1)}
           {ex.load && stepper('Weight kg', kg, setKg, ex.inc || 1)}
         </div>
-        <button type="button" className={primary} onClick={() => confirmSet(reps)}>Done ✓</button>
+        {hold && twoSides && side === 0 && counted > 0
+          ? <button type="button" className={primary} onClick={() => { firstSide.current = counted; switchSide(); }}>Switch side</button>
+          : <button type="button" className={primary} onClick={() => confirmSet(hold && counted > 0 ? (firstSide.current ? Math.min(firstSide.current, counted) : counted) : reps)}>Done ✓</button>}
         <div className="flex gap-2">
-          {ex.mode === 'time'
-            ? <button type="button" className={`${secondary} flex-1`} onClick={() => setEndsAt(endsAt ? null : Date.now() + reps * 1000)}>{endsAt ? 'Stop timer' : 'Start timer'}</button>
-            : <button type="button" className={`${secondary} flex-1`} onClick={countForMe}>Count for me</button>}
-          <button type="button" className={`${secondary} flex-1`} onClick={() => setMenu('info')}>How to</button>
+          {!hold && <button type="button" className={`${secondary} flex-1`} onClick={countForMe}>Count for me</button>}
           <button type="button" className={`${secondary} flex-1`} onClick={skipSet}>Skip set</button>
         </div>
         <div className="flex gap-2">
@@ -229,9 +306,12 @@ export const Player: React.FC<{onClose: () => void}> = ({onClose}) => {
       <>
         <p className="text-7xl font-extrabold text-center font-mono-tabular">{left ?? ''}</p>
         <p className="text-center">Next: <b>{ex.name}</b><br />set {d.s + 1} of {item.sets} · {item.target} {unitOf(item.id)}</p>
-        <Anim anim={ex.anim} label={ex.name} />
+        {picture}
         <button type="button" className={primary} onClick={() => update({phase: 'work', restEndsAt: undefined})}>Skip rest</button>
         <button type="button" className={`${secondary} w-full`} onClick={() => update({restEndsAt: (d.restEndsAt ?? Date.now()) + 15000})}>+15 seconds</button>
+        {d.beforeTired
+          ? <p className={`${muted} text-center`}>Today is lighter: one set fewer, longer rests. <button type="button" className="font-bold underline" onClick={unlighten}>Undo</button></p>
+          : <button type="button" className={`${secondary} w-full`} onClick={lighten}>I’m tired: make the rest of today lighter</button>}
       </>
     );
   } else {
@@ -282,16 +362,17 @@ export const Player: React.FC<{onClose: () => void}> = ({onClose}) => {
         </Sheet>
       )}
       {menu === 'swap' && item && (
-        <Sheet onClose={() => setMenu('')}>
-          <h2 className="text-lg font-bold pr-12">Swap for today</h2>
-          {P.swapOptions(training!.profile, item, d.session).map((e: any) => (
-            <button key={e.id} type="button" className={`${secondary} w-full text-left`} onClick={() => {
-              const items = d.session.items.map((x, i) => (i === d.i ? P.swapItem(training!.profile, x, e.id) : x));
+        <Picker single title={`Swap ${EX[item.id].name}`}
+          taken={d.session.items.filter((_, i) => i !== d.i).map((x) => x.id)}
+          doneLabel={(n) => (n ? 'Swap' : 'Choose one')}
+          onClose={() => setMenu('')}
+          onDone={([id]) => {
+            if (id && id !== item.id) {
+              const items = d.session.items.map((x, i) => (i === d.i ? P.swapItem(training!.profile, x, id) : x));
               update({session: {...d.session, items}});
-              setMenu('');
-            }}>{e.name}</button>
-          ))}
-        </Sheet>
+            }
+            setMenu('');
+          }} />
       )}
     </div>
   );

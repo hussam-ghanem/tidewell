@@ -1,5 +1,5 @@
 import React, {useMemo, useState} from 'react';
-import {Activity, Calendar, Droplet, Moon, TrendingUp} from 'lucide-react';
+import {Activity, Calendar, Droplet, Moon} from 'lucide-react';
 import {motion} from 'motion/react';
 import {useWellness} from '../context/WellnessContext';
 import {
@@ -20,7 +20,7 @@ type HoveredTarget = {chart: 'water' | 'sleep' | 'workout'; idx: number} | null;
 import {TrainingProgress} from './training/Progress';
 
 export const StatsView: React.FC = () => {
-  const {snapshot, streak, workoutConsistency, sleepEval, learnedSleep} = useWellness();
+  const {snapshot, workoutConsistency, sleepEval, learnedSleep} = useWellness();
   const [rangeMode, setRangeMode] = useState<RangeMode>('7d');
   const [customStart, setCustomStart] = useState<string>(() => toDateKey(addDays(new Date(), -29)));
   const [customEnd, setCustomEnd] = useState<string>(() => toDateKey(new Date()));
@@ -295,7 +295,7 @@ export const StatsView: React.FC = () => {
       )}
 
       {/* KPI Strip */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
         <div className="rounded-[22px] bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-4 shadow-sm">
           <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
             <span>Avg Daily Intake</span>
@@ -306,19 +306,6 @@ export const StatsView: React.FC = () => {
           </div>
           <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
             {summary.goalHitDays}/{totalDays} days met goal
-          </p>
-        </div>
-
-        <div className="rounded-[22px] bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-4 shadow-sm">
-          <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
-            <span>Hydration Streak</span>
-            <TrendingUp className="w-4 h-4 text-sky-500" />
-          </div>
-          <div className="mt-1.5 font-mono-tabular text-xl font-bold text-slate-900 dark:text-white">
-            {streak.currentStreak} days
-          </div>
-          <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-            Best {streak.bestStreak}d{streak.graceUsed ? ' · Grace active' : ''}
           </p>
         </div>
 

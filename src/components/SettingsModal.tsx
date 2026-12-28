@@ -3,9 +3,8 @@ import {
   AlertTriangle,
   Bell,
   Check,
-  Cloud,
+  ChevronDown,
   CloudSun,
-  Copy,
   Database,
   Download,
   Droplet,
@@ -16,10 +15,8 @@ import {
   Plus,
   RotateCcw,
   Search,
-  Share2,
   ShieldAlert,
   Star,
-  Sun,
   Trash2,
   Upload,
   User,
@@ -115,7 +112,6 @@ export const SettingsModal: React.FC<{
     exportBackup,
     importBackup,
     testCutoffAlert,
-    toggleTheme,
   } = useWellness();
 
   const [section, setSection] = useState<SettingsSection>(initialSection);
@@ -164,6 +160,7 @@ export const SettingsModal: React.FC<{
   const [newCupIcon, setNewCupIcon] = useState<DrinkIconKey>('droplet');
   const [newCupColor, setNewCupColor] = useState('#0284C7');
   const [newCupDrink, setNewCupDrink] = useState('water');
+  const [showAddCup, setShowAddCup] = useState(false);
 
   const [editingCupId, setEditingCupId] = useState<string | null>(null);
   const [editCupLabel, setEditCupLabel] = useState('');
@@ -175,15 +172,6 @@ export const SettingsModal: React.FC<{
   const calc = useMemo(
     () => computeBaseWaterGoalMl(snapshot.profile, snapshot.weatherCache),
     [snapshot.profile, snapshot.weatherCache]
-  );
-  const syncMeta = useMemo(
-    () => LocalSyncAdapter.getSyncMetadata(snapshot),
-    [
-      snapshot.hydrationLogs.length,
-      snapshot.sleepSessions.length,
-      snapshot.workouts.length,
-      snapshot.lastLocalSaveAt,
-    ]
   );
 
   const weightDebouncerRef = useRef(
@@ -308,6 +296,7 @@ export const SettingsModal: React.FC<{
     });
     setNewCupLabel('');
     setNewCupVol('');
+    setShowAddCup(false);
     notifyStatus(`Added "${createdName}" to your cups.`, 'success');
   };
 
@@ -839,37 +828,6 @@ export const SettingsModal: React.FC<{
                   />
                 </div>
 
-                <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-slate-100 dark:border-slate-800">
-                  <label className="flex items-center gap-2.5 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={snapshot.profile.streakGraceEnabled}
-                      onChange={(e) => updateProfile({streakGraceEnabled: e.target.checked})}
-                      className="rounded border-slate-300 text-sky-600"
-                    />
-                    <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
-                      1-day Streak Grace
-                    </span>
-                  </label>
-
-                  <button
-                    type="button"
-                    onClick={toggleTheme}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 min-h-[38px]"
-                  >
-                    {snapshot.theme === 'dark' ? (
-                      <>
-                        <Sun className="w-3.5 h-3.5 text-amber-400" />
-                        Light Mode
-                      </>
-                    ) : (
-                      <>
-                        <Moon className="w-3.5 h-3.5 text-slate-600" />
-                        Dark Mode
-                      </>
-                    )}
-                  </button>
-                </div>
               </section>
             </div>
           )}
@@ -877,117 +835,6 @@ export const SettingsModal: React.FC<{
           {/* 2. CUPS & WIDGET PINNING */}
           {section === 'drinks' && (
             <div className="space-y-4">
-              <section className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-4 sm:p-5 space-y-3.5">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div>
-                    <h3 className="text-sm font-bold text-slate-900 dark:text-white">
-                      Add Custom Cup
-                    </h3>
-                    <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                      Star a default for Quick Sip &amp; Circle widget · Pin up to 4 to bar widgets.
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      resetDrinksAndCupsToDefaults();
-                      notifyStatus('Restored default cups.', 'success');
-                    }}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 min-h-[36px]"
-                  >
-                    <RotateCcw className="w-3.5 h-3.5" />
-                    Defaults
-                  </button>
-                </div>
-
-                <form onSubmit={handleAddCup} className="space-y-3 pt-1">
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                    <input
-                      type="text"
-                      placeholder="Cup name (e.g., Tea, Bottle)"
-                      value={newCupLabel}
-                      onChange={(e) => setNewCupLabel(e.target.value)}
-                      className="sm:col-span-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2.5 text-xs text-slate-900 dark:text-white"
-                      required
-                    />
-                    <div className="flex items-center gap-1.5">
-                      <input
-                        type="number"
-                        min={1}
-                        step="any"
-                        inputMode="decimal"
-                        placeholder={unit === 'oz' ? '12' : '350'}
-                        value={newCupVol}
-                        onChange={(e) => setNewCupVol(e.target.value)}
-                        className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2.5 text-xs font-mono-tabular text-slate-900 dark:text-white"
-                        required
-                      />
-                      <span className="text-xs font-medium text-slate-500 dark:text-slate-400 shrink-0">
-                        {unit}
-                      </span>
-                    </div>
-                  </div>
-
-                  <label className="flex items-center gap-2 text-xs font-medium text-slate-600 dark:text-slate-300">
-                    What’s in it?
-                    <select
-                      value={newCupDrink}
-                      onChange={(e) => setNewCupDrink(e.target.value)}
-                      className="flex-1 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2.5 text-xs text-slate-900 dark:text-white"
-                    >
-                      {snapshot.drinks.filter((d) => !d.archived).map((d) => (
-                        <option key={d.id} value={d.id}>{d.name}</option>
-                      ))}
-                    </select>
-                  </label>
-
-                  <div className="flex flex-wrap items-center justify-between gap-3">
-                    <div className="flex flex-wrap items-center gap-1">
-                      {ICON_KEYS.map((ik) => (
-                        <button
-                          type="button"
-                          key={ik}
-                          onClick={() => setNewCupIcon(ik)}
-                          aria-label={`Choose ${ik} icon`}
-                          className={`p-2 rounded-lg border transition ${
-                            newCupIcon === ik
-                              ? 'border-sky-600 bg-sky-50 dark:bg-sky-950/60'
-                              : 'border-transparent hover:bg-slate-100 dark:hover:bg-slate-800'
-                          }`}
-                        >
-                          <DrinkIcon iconKey={ik} color={newCupColor} className="w-4 h-4" />
-                        </button>
-                      ))}
-                    </div>
-
-                    <div className="flex items-center gap-1.5">
-                      {DRINK_COLORS.map((hex) => (
-                        <button
-                          type="button"
-                          key={hex}
-                          onClick={() => setNewCupColor(hex)}
-                          aria-label={`Choose color ${hex}`}
-                          className={`w-5 h-5 rounded-full transition ${
-                            newCupColor === hex
-                              ? 'ring-2 ring-offset-2 ring-slate-900 dark:ring-white'
-                              : ''
-                          }`}
-                          style={{backgroundColor: hex}}
-                        />
-                      ))}
-                    </div>
-                  </div>
-
-                  <button
-                    type="submit"
-                    className="w-full sm:w-auto px-4 py-2.5 rounded-xl bg-sky-600 text-white text-xs font-semibold hover:bg-sky-700 inline-flex items-center justify-center gap-1.5 min-h-[42px]"
-                  >
-                    <Plus className="w-3.5 h-3.5" />
-                    Add Cup
-                  </button>
-                </form>
-              </section>
-
               <section className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 px-4">
                 <ul className="divide-y divide-slate-100 dark:divide-slate-800">
                   {snapshot.cups.map((cup) => {
@@ -1148,6 +995,128 @@ export const SettingsModal: React.FC<{
                   })}
                 </ul>
               </section>
+
+              <button
+                type="button"
+                aria-expanded={showAddCup}
+                onClick={() => setShowAddCup(!showAddCup)}
+                className="w-full min-h-[48px] rounded-2xl bg-sky-600 text-white text-sm font-semibold inline-flex items-center justify-center gap-2"
+              >
+                <Plus className="w-4 h-4" />
+                {showAddCup ? 'Close' : 'Add cup'}
+              </button>
+              {showAddCup && (
+              <section className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-4 sm:p-5 space-y-3.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                      Add Custom Cup
+                    </h3>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                      Star a default for Quick Sip &amp; Circle widget · Pin up to 4 to bar widgets.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      resetDrinksAndCupsToDefaults();
+                      notifyStatus('Restored default cups.', 'success');
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 min-h-[36px]"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    Defaults
+                  </button>
+                </div>
+
+                <form onSubmit={handleAddCup} className="space-y-3 pt-1">
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                    <input
+                      type="text"
+                      placeholder="Cup name (e.g., Tea, Bottle)"
+                      value={newCupLabel}
+                      onChange={(e) => setNewCupLabel(e.target.value)}
+                      className="sm:col-span-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2.5 text-xs text-slate-900 dark:text-white"
+                      required
+                    />
+                    <div className="flex items-center gap-1.5">
+                      <input
+                        type="number"
+                        min={1}
+                        step="any"
+                        inputMode="decimal"
+                        placeholder={unit === 'oz' ? '12' : '350'}
+                        value={newCupVol}
+                        onChange={(e) => setNewCupVol(e.target.value)}
+                        className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2.5 text-xs font-mono-tabular text-slate-900 dark:text-white"
+                        required
+                      />
+                      <span className="text-xs font-medium text-slate-500 dark:text-slate-400 shrink-0">
+                        {unit}
+                      </span>
+                    </div>
+                  </div>
+
+                  <label className="flex items-center gap-2 text-xs font-medium text-slate-600 dark:text-slate-300">
+                    What’s in it?
+                    <select
+                      value={newCupDrink}
+                      onChange={(e) => setNewCupDrink(e.target.value)}
+                      className="flex-1 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2.5 text-xs text-slate-900 dark:text-white"
+                    >
+                      {snapshot.drinks.filter((d) => !d.archived).map((d) => (
+                        <option key={d.id} value={d.id}>{d.name}</option>
+                      ))}
+                    </select>
+                  </label>
+
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div className="flex flex-wrap items-center gap-1">
+                      {ICON_KEYS.map((ik) => (
+                        <button
+                          type="button"
+                          key={ik}
+                          onClick={() => setNewCupIcon(ik)}
+                          aria-label={`Choose ${ik} icon`}
+                          className={`p-2 rounded-lg border transition ${
+                            newCupIcon === ik
+                              ? 'border-sky-600 bg-sky-50 dark:bg-sky-950/60'
+                              : 'border-transparent hover:bg-slate-100 dark:hover:bg-slate-800'
+                          }`}
+                        >
+                          <DrinkIcon iconKey={ik} color={newCupColor} className="w-4 h-4" />
+                        </button>
+                      ))}
+                    </div>
+
+                    <div className="flex items-center gap-1.5">
+                      {DRINK_COLORS.map((hex) => (
+                        <button
+                          type="button"
+                          key={hex}
+                          onClick={() => setNewCupColor(hex)}
+                          aria-label={`Choose color ${hex}`}
+                          className={`w-5 h-5 rounded-full transition ${
+                            newCupColor === hex
+                              ? 'ring-2 ring-offset-2 ring-slate-900 dark:ring-white'
+                              : ''
+                          }`}
+                          style={{backgroundColor: hex}}
+                        />
+                      ))}
+                    </div>
+                  </div>
+
+                  <button
+                    type="submit"
+                    className="w-full sm:w-auto px-4 py-2.5 rounded-xl bg-sky-600 text-white text-xs font-semibold hover:bg-sky-700 inline-flex items-center justify-center gap-1.5 min-h-[42px]"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    Add Cup
+                  </button>
+                </form>
+              </section>
+              )}
             </div>
           )}
 
@@ -1155,6 +1124,58 @@ export const SettingsModal: React.FC<{
           {section === 'reminders' && (
             <div className="space-y-4">
               {/* Hydration Cadence Card */}
+              <section className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-4 sm:p-5 space-y-3">
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={handleEnableBrowserNotifs}
+                    className={`inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-white text-xs font-semibold min-h-[42px] transition ${
+                      snapshot.reminders.browserNotificationsEnabled
+                        ? 'bg-emerald-600 hover:bg-emerald-700'
+                        : 'bg-sky-600 hover:bg-sky-700'
+                    }`}
+                  >
+                    <Bell className="w-4 h-4" />
+                    {snapshot.reminders.browserNotificationsEnabled
+                      ? 'Notifications Active · Test'
+                      : 'Enable Push Notifications'}
+                  </button>
+                  {snapshot.reminders.browserNotificationsEnabled && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        updateReminders({browserNotificationsEnabled: false});
+                        notifyStatus('Push notifications turned off.');
+                      }}
+                      className="px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 min-h-[42px]"
+                    >
+                      Turn Off
+                    </button>
+                  )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        testCutoffAlert();
+                        handleCloseModal();
+                      }}
+                      className="px-4 py-2.5 rounded-xl border border-indigo-200 dark:border-indigo-800 text-xs font-medium text-indigo-700 dark:text-indigo-300 hover:bg-indigo-50 dark:hover:bg-indigo-950/50 min-h-[42px]"
+                    >
+                      Preview Cutoff
+                    </button>
+                  </div>
+
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                    {snapshot.reminders.browserNotificationsEnabled
+                      ? `Scheduled outside the app: every ${snapshot.reminders.intervalMin}m, plus 30m & 5m warnings before your ${formatTimeShort(cutoffStatus.cutoffTimeFormatted)} cutoff.`
+                      : 'Turn on push notifications to receive hydration nudges and 30m / 5m pre-cutoff warnings even when closed.'}
+                  </p>
+                </section>
+              <details className="group">
+                <summary className="list-none cursor-pointer min-h-[52px] px-4 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 flex items-center justify-between text-sm font-bold text-slate-900 dark:text-white">
+                  Water
+                  <ChevronDown className="w-4 h-4 transition group-open:rotate-180" />
+                </summary>
+                <div className="mt-2 space-y-2">
               <section className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-4 sm:p-5 space-y-4">
                 <label className="flex items-center justify-between gap-3 cursor-pointer">
                   <div>
@@ -1188,13 +1209,24 @@ export const SettingsModal: React.FC<{
                       className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2.5 text-xs text-slate-900 dark:text-white"
                     >
                       <option value="smart-deficit">
-                        Smart Pace (only alerts in-app when behind pace; background alarms repeat on interval)
+                        Smart pace
                       </option>
                       <option value="fixed-interval">
-                        Fixed Interval (always repeats every X minutes)
+                        Every X minutes
                       </option>
                     </select>
                   </div>
+
+                  {snapshot.reminders.mode === 'smart-deficit' && (
+                    <label className="flex items-center justify-between gap-3 text-xs font-medium text-slate-700 dark:text-slate-300 min-h-[40px]">
+                      Remind me 10 min sooner on hot or workout days
+                      <input
+                        type="checkbox"
+                        checked={Boolean(snapshot.reminders.soonerWhenHot)}
+                        onChange={(e) => updateReminders({soonerWhenHot: e.target.checked})}
+                      />
+                    </label>
+                  )}
 
                   <div>
                     <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1.5">
@@ -1263,8 +1295,6 @@ export const SettingsModal: React.FC<{
                   </label>
                 </div>
               </section>
-
-              {/* Bedtime Cutoff Card */}
               <section className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-4 sm:p-5 space-y-3">
                 <label className="flex items-center justify-between cursor-pointer gap-3">
                   <div>
@@ -1339,8 +1369,14 @@ export const SettingsModal: React.FC<{
                   </div>
                 </div>
               </section>
-
-              {/* Daily Workout Reminders Card */}
+                </div>
+              </details>
+              <details className="group">
+                <summary className="list-none cursor-pointer min-h-[52px] px-4 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 flex items-center justify-between text-sm font-bold text-slate-900 dark:text-white">
+                  Workout
+                  <ChevronDown className="w-4 h-4 transition group-open:rotate-180" />
+                </summary>
+                <div className="mt-2 space-y-2">
               <section className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-4 sm:p-5 space-y-3.5">
                 <label className="flex items-center justify-between cursor-pointer gap-3">
                   <div>
@@ -1437,8 +1473,14 @@ export const SettingsModal: React.FC<{
                   </div>
                 </div>
               </section>
-
-              {/* Sound Card */}
+                </div>
+              </details>
+              <details className="group">
+                <summary className="list-none cursor-pointer min-h-[52px] px-4 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 flex items-center justify-between text-sm font-bold text-slate-900 dark:text-white">
+                  Sound
+                  <ChevronDown className="w-4 h-4 transition group-open:rotate-180" />
+                </summary>
+                <div className="mt-2 space-y-2">
               <section className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-4 sm:p-5 space-y-4">
                 <label className="flex items-center justify-between cursor-pointer">
                   <div>
@@ -1482,7 +1524,7 @@ export const SettingsModal: React.FC<{
                           value={opt.id}
                           disabled={opt.id === 'custom' && !snapshot.reminders.customSoundDataUrl}
                         >
-                          {opt.label} — {opt.description}
+                          {opt.label.split(' — ')[0]}
                         </option>
                       ))}
                     </select>
@@ -1570,56 +1612,16 @@ export const SettingsModal: React.FC<{
                   </div>
                 </div>
               </section>
-
-              {/* Push Notifications & Android Reliability Card */}
-              <section className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-4 sm:p-5 space-y-3">
-                <div className="flex flex-wrap items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={handleEnableBrowserNotifs}
-                    className={`inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-white text-xs font-semibold min-h-[42px] transition ${
-                      snapshot.reminders.browserNotificationsEnabled
-                        ? 'bg-emerald-600 hover:bg-emerald-700'
-                        : 'bg-sky-600 hover:bg-sky-700'
-                    }`}
-                  >
-                    <Bell className="w-4 h-4" />
-                    {snapshot.reminders.browserNotificationsEnabled
-                      ? 'Notifications Active · Test'
-                      : 'Enable Push Notifications'}
-                  </button>
-                  {snapshot.reminders.browserNotificationsEnabled && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        updateReminders({browserNotificationsEnabled: false});
-                        notifyStatus('Push notifications turned off.');
-                      }}
-                      className="px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 min-h-[42px]"
-                    >
-                      Turn Off
-                    </button>
-                  )}
-                    <button
-                      type="button"
-                      onClick={() => {
-                        testCutoffAlert();
-                        handleCloseModal();
-                      }}
-                      className="px-4 py-2.5 rounded-xl border border-indigo-200 dark:border-indigo-800 text-xs font-medium text-indigo-700 dark:text-indigo-300 hover:bg-indigo-50 dark:hover:bg-indigo-950/50 min-h-[42px]"
-                    >
-                      Preview Cutoff
-                    </button>
-                  </div>
-
-                  <p className="text-xs text-slate-500 dark:text-slate-400">
-                    {snapshot.reminders.browserNotificationsEnabled
-                      ? `Scheduled outside the app: every ${snapshot.reminders.intervalMin}m, plus 30m & 5m warnings before your ${formatTimeShort(cutoffStatus.cutoffTimeFormatted)} cutoff.`
-                      : 'Turn on push notifications to receive hydration nudges and 30m / 5m pre-cutoff warnings even when closed.'}
-                  </p>
-
-                  {isNative && (
-                    <div className="pt-3 border-t border-slate-100 dark:border-slate-800 space-y-2.5">
+                </div>
+              </details>
+              {isNative && (
+              <details className="group">
+                <summary className="list-none cursor-pointer min-h-[52px] px-4 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 flex items-center justify-between text-sm font-bold text-slate-900 dark:text-white">
+                  Phone permissions
+                  <ChevronDown className="w-4 h-4 transition group-open:rotate-180" />
+                </summary>
+                <div className="mt-2 space-y-2">
+                  <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-4 space-y-2.5">
                       <div className="text-xs font-semibold text-slate-800 dark:text-slate-200">
                         Background Widgets &amp; Alarms (Android)
                       </div>
@@ -1654,28 +1656,15 @@ export const SettingsModal: React.FC<{
                         </button>
                       </div>
                     </div>
-                  )}
-                </section>
+                </div>
+              </details>
+              )}
               </div>
             )}
 
           {/* 4. BACKUP, SYNC & RESET */}
           {section === 'backup' && (
             <div className="space-y-4">
-              <section className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-4 sm:p-5 flex items-start gap-3">
-                <div className="w-9 h-9 rounded-xl bg-sky-50 dark:bg-sky-950/60 text-sky-600 dark:text-sky-400 flex items-center justify-center shrink-0">
-                  <Cloud className="w-5 h-5" />
-                </div>
-                <div className="text-xs leading-relaxed">
-                  <div className="font-bold text-slate-900 dark:text-white">
-                    Offline-First Storage
-                  </div>
-                  <p className="text-slate-600 dark:text-slate-300 mt-0.5">
-                    {syncMeta.pendingChangesCount} total records saved locally on your device. Export a JSON backup anytime before switching phones or reinstalling.
-                  </p>
-                </div>
-              </section>
-
               <GoogleBackup />
 
               <section className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-4 sm:p-5 space-y-3">
@@ -1689,27 +1678,7 @@ export const SettingsModal: React.FC<{
                     className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-sky-600 text-white text-xs font-semibold hover:bg-sky-700 min-h-[42px]"
                   >
                     <Download className="w-4 h-4" />
-                    Export JSON Backup
-                  </button>
-
-                  {isNative && (
-                    <button
-                      type="button"
-                      onClick={() => void handleDownloadJson(true)}
-                      className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 min-h-[42px]"
-                    >
-                      <Share2 className="w-4 h-4" />
-                      Share / Save Copy
-                    </button>
-                  )}
-
-                  <button
-                    type="button"
-                    onClick={() => void handleCopyBackupJson()}
-                    className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 min-h-[42px]"
-                  >
-                    <Copy className="w-4 h-4" />
-                    Copy JSON
+                    Export backup
                   </button>
 
                   <button

@@ -118,6 +118,7 @@ const requiredPermissions = [
   'android.permission.VIBRATE',
   'android.permission.RECEIVE_BOOT_COMPLETED',
   'android.permission.WAKE_LOCK',
+  'android.permission.ACCESS_NETWORK_STATE',
   'android.permission.SCHEDULE_EXACT_ALARM',
   'android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS',
 ];

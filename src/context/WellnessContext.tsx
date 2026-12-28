@@ -634,7 +634,7 @@ export const WellnessProvider: React.FC<{children: React.ReactNode}> = ({childre
   // Fixed-interval uses exact entered minutes; smart-deficit adapts gently when >= 30m
   const effectiveIntervalMin = useMemo(() => {
     const base = Math.max(5, snapshot.reminders.intervalMin);
-    if (snapshot.reminders.mode === 'fixed-interval' || base < 30) {
+    if (!snapshot.reminders.soonerWhenHot || snapshot.reminders.mode === 'fixed-interval' || base < 30) {
       return base;
     }
     let adjusted = base;
@@ -643,6 +643,7 @@ export const WellnessProvider: React.FC<{children: React.ReactNode}> = ({childre
     return adjusted;
   }, [
     snapshot.reminders.intervalMin,
+    snapshot.reminders.soonerWhenHot,
     snapshot.reminders.mode,
     snapshot.weatherCache?.heatTier,
     todayWorkouts.length,
@@ -664,7 +665,7 @@ export const WellnessProvider: React.FC<{children: React.ReactNode}> = ({childre
     if (nativeNextDueMs > nowMs && nativeNextDueMs <= nowMs + intervalMs + 60_000) {
       const effectiveDueMs =
         fallbackDueMs > nowMs ? Math.max(nativeNextDueMs, fallbackDueMs) : nativeNextDueMs;
-      return Math.max(1, Math.ceil((effectiveDueMs - nowMs) / 60_000));
+      return Math.min(effectiveIntervalMin, Math.max(1, Math.ceil((effectiveDueMs - nowMs) / 60_000)));
     }
 
     if (lastMs === 0) return effectiveIntervalMin;

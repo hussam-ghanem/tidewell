@@ -3,6 +3,15 @@ package com.tidewell.app;
 import android.app.Activity;
 import android.app.PendingIntent;
 import android.content.Intent;
+import android.content.Context;
+import android.net.ConnectivityManager;
+import android.net.Network;
+import android.net.NetworkCapabilities;
+import com.google.android.gms.auth.GoogleAuthUtil;
+import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.net.URLEncoder;
 import android.provider.Settings;
 import android.speech.tts.TextToSpeech;
 import android.view.WindowManager;
@@ -73,7 +82,9 @@ public class TidewellTrainingPlugin extends Plugin {
                 .authorize(request)
                 .addOnSuccessListener(result -> {
                     PendingIntent pending = result.getPendingIntent();
-                    if (result.hasResolution() && pending != null) {
+                    if (result.hasResolution() && Boolean.TRUE.equals(call.getBoolean("silent", false))) {
+                        call.reject("Sign-in needed");
+                    } else if (result.hasResolution() && pending != null) {
                         googleCall = call;
                         try {
                             getActivity().startIntentSenderForResult(
@@ -121,6 +132,45 @@ public class TidewellTrainingPlugin extends Plugin {
         }
         JSObject out = new JSObject();
         out.put("accessToken", result.getAccessToken());
+        call.resolve(out);
+    }
+
+    @PluginMethod
+    public void googleSignOut(PluginCall call) {
+        final String token = call.getString("token", "");
+        final Context context = getContext().getApplicationContext();
+        new Thread(() -> {
+            try {
+                GoogleAuthUtil.clearToken(context, token);
+                HttpURLConnection http = (HttpURLConnection) new URL("https://oauth2.googleapis.com/revoke").openConnection();
+                http.setRequestMethod("POST");
+                http.setDoOutput(true);
+                http.setConnectTimeout(10000);
+                http.setReadTimeout(10000);
+                http.setRequestProperty("Content-Type", "application/x-www-form-urlencoded");
+                try (OutputStream out = http.getOutputStream()) {
+                    out.write(("token=" + URLEncoder.encode(token, "UTF-8")).getBytes("UTF-8"));
+                }
+                int status = http.getResponseCode();
+                http.disconnect();
+                if (status == 200) {
+                    call.resolve();
+                } else {
+                    call.reject("Google could not log out (" + status + "). Try again.");
+                }
+            } catch (Exception e) {
+                call.reject("Could not log out. Check your internet and try again.");
+            }
+        }).start();
+    }
+
+    @PluginMethod
+    public void onWifi(PluginCall call) {
+        ConnectivityManager manager = (ConnectivityManager) getContext().getSystemService(Context.CONNECTIVITY_SERVICE);
+        Network network = manager == null ? null : manager.getActiveNetwork();
+        NetworkCapabilities capabilities = network == null ? null : manager.getNetworkCapabilities(network);
+        JSObject out = new JSObject();
+        out.put("wifi", capabilities != null && capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI));
         call.resolve(out);
     }
 

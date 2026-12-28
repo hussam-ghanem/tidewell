@@ -60,7 +60,6 @@ export const HomeView: React.FC<HomeViewProps> = ({onNavigate, onOpenSettings}) 
     sleepTimerStatus,
     showCutoffAlert,
     sleepEval,
-    streak,
     workoutConsistency,
     nextReminderInMin,
     isReminderPaused,
@@ -117,15 +116,6 @@ export const HomeView: React.FC<HomeViewProps> = ({onNavigate, onOpenSettings}) 
             <h1 className="mt-0.5 text-2xl sm:text-[26px] font-bold tracking-tight text-slate-900 dark:text-white">
               {getGreeting(now.getHours())}
             </h1>
-          </div>
-
-          <div className="text-right">
-            <div className="text-xs font-mono-tabular font-semibold text-sky-600 dark:text-sky-400">
-              {streak.currentStreak}d Streak
-            </div>
-            <div className="text-[11px] font-mono-tabular text-slate-500 dark:text-slate-400">
-              Best {streak.bestStreak}d
-            </div>
           </div>
         </div>
 

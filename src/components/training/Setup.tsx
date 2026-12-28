@@ -179,7 +179,7 @@ export const Setup: React.FC<{only?: StepId; onDone: (changed: boolean) => void}
               <div className="flex flex-wrap gap-2">
                 {[15, 20, 30, 45, 60].map((m) => <Chip key={m} on={p.minutes === m} onClick={() => set({minutes: m})}>{m} min</Chip>)}
               </div>
-              <p className={muted}>It grows by 5 minutes at a time as workouts go well, up to 15 more.</p>
+              <p className={muted}>After several workouts go well, the app asks if you want 5 more minutes.</p>
             </>
           )}
           {step === 'test' && (

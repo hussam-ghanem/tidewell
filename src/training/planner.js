@@ -96,7 +96,7 @@ const GFAMS=Object.fromEntries([...new Set(Object.values(GSLOTS).flat(2))].map(f
 export const SORE={legs:['squat','lunge','calf','bridge','gQuad','gHinge','gLegExt','gLegCurl','gCalf'],upper:['push','press','pull','gChest','gIncline','gRow','gPull','gPress','gSide','gBi','gTri'],back:['pull','backext','bridge','gHinge','gRow','gPull'],core:['plank','deadbug','gCore']};
 export const atGym=(p,date)=>p.place==='gym'||(p.place==='both'&&(p.gymDays||[]).includes(dow(date)));
 
-const restFor=(p,e)=>{let r={strength:120,muscle:90,fitness:60,fatloss:45}[p.goal]||60;if(['core','calves'].includes(e.pri[0])||e.fam==='plank'||e.fam==='deadbug')r=Math.min(r,45);if(e.gentle||(e.rank<=2&&!e.load))r=Math.min(r,60);return r};
+export const restFor=(p,e)=>{let r={strength:120,muscle:90,fitness:60,fatloss:45}[p.goal]||60;if(['core','calves'].includes(e.pri[0])||e.fam==='plank'||e.fam==='deadbug')r=Math.min(r,45);if(e.gentle||(e.rank<=2&&!e.load))r=Math.min(r,60);return r};
 const workSec=(e,reps)=>(e.mode==='time'?reps:reps*(e.slow?5:3))*(e.side?2:1);
 export const estimate=(items,warm,cool)=>Math.round((warm.concat(cool).reduce((s,w)=>s+w.sec+10,0)+items.reduce((s,i)=>s+i.sets*(workSec(BYID[i.id],i.target)+i.rest+8)+15,0))/60);
 
@@ -118,8 +118,11 @@ export function buildSession(p,state,history,date,opts={}){
   const yesterday=hard(last);
   const clash=f=>FOCUS[f].filter(m=>yesterday.has(m)).length;
   let focus=layout[idx].focus,variant=layout[idx].variant;
-  const chosen=p.dayPlans?.[layout[idx].day],own=chosen?.type==='custom'&&chosen.ids?.length?chosen.ids:null;
-  if(chosen&&chosen.type!=='auto'){focus=chosen.type==='custom'&&!own?focus:chosen.type;variant=0}
+  let chosen=p.dayPlans?.[layout[idx].day];
+  const saved=chosen?.type==='saved'?(p.myWorkouts||[]).find(w=>w.id===chosen.wid):null;
+  if(chosen?.type==='saved'&&!saved?.ids.length)chosen=undefined;
+  const own=saved?.ids.length?saved.ids:chosen?.type==='custom'&&chosen.ids?.length?chosen.ids:null;
+  if(chosen&&chosen.type!=='auto'){focus=chosen.type==='saved'?'custom':chosen.type==='custom'&&!own?focus:chosen.type;variant=0}
   if(yesterday.size&&FOCUS[focus]&&clash(focus)&&(!chosen||chosen.type==='auto')){
     const alt=['upper','lower','light'].find(f=>!clash(f));
     notes.push(`You trained those muscles yesterday, so today is "${TITLES[alt]}" instead.`);focus=alt;variant=0;
@@ -154,7 +157,7 @@ export function buildSession(p,state,history,date,opts={}){
   const gym=opts.place?opts.place==='gym':atGym(p,date);
   if(gym)notes.push('Do one or two light warm-up sets before your first heavy set.');
   for(const id of own||[]){
-    const e=BYID[id];if(!e||!allowed(p,e.fam).includes(e))continue;
+    const e=BYID[id];if(!e)continue;
     const st=state.ex?.[id]||(state.fam[e.fam]?.id===id?state.fam[e.fam]:null);
     let reps=clamp(st?.reps??e.range[0],...e.range),sets=p.experience==='new'?2:3,temp=false,reason=st?.why||'';
     if(long){reps=Math.max(e.range[0],Math.round(reps*.75));sets=2}
@@ -172,7 +175,24 @@ export function buildSession(p,state,history,date,opts={}){
   while(!own&&estimate(items,warm,cool)>minutes+2){const i=items.map(x=>x.sets).lastIndexOf(Math.max(...items.map(x=>x.sets)));if(items[i].sets>1)items[i].sets--;else if(items.length>3)items.pop();else break}
   const max=p.experience==='regular'?4:3;
   if(!own&&!easy&&!long&&focus!=='light')for(let round=2;round<max;round++)for(const it of items){if(it.temp||it.sets!==round)continue;it.sets++;if(estimate(items,warm,cool)>minutes){it.sets--;break}}
-  return{date,index:idx,focus,title:TITLES[focus],place:gym?'gym':'home',items,warm,cool,notes,minutes:estimate(items,warm,cool),message:sc.message};
+  // longer sessions: add more exercises (then sets) until close to the chosen time
+  if(!own&&!easy&&!long&&!sore.length&&focus!=='light'){
+    const table=(gym?GSLOTS:SLOTS)[focus]||[],fams=[...new Set(table.flat())];
+    while(estimate(items,warm,cool)<minutes-4){
+      const used=new Set(items.map(x=>x.id));let next=null;
+      for(const f of fams){
+        const cur=BYID[state.fam[f]?.id];if(!cur)continue;
+        const e=allowed(p,f).filter(x=>x.rank<=cur.rank&&!used.has(x.id)).pop();if(!e)continue;
+        const item={id:e.id,fam:f,sets:2,target:clamp(state.ex?.[e.id]?.reps??e.range[0],...e.range),rest:restFor(p,e),reason:'',custom:true,weight:e.load?state.weights[e.id]??'':''};
+        if(estimate([...items,item],warm,cool)<=minutes+2){next=item;break}
+      }
+      if(next){items.push(next);continue}
+      const it=items.filter(x=>x.sets<max+1&&estimate(items.map(y=>y===x?{...x,sets:x.sets+1}:y),warm,cool)<=minutes+2).sort((a,b)=>a.sets-b.sets)[0];
+      if(!it)break;
+      it.sets++;
+    }
+  }
+  return{date,index:idx,focus,title:saved?saved.name:TITLES[focus],place:gym?'gym':'home',items,warm,cool,notes,minutes:estimate(items,warm,cool),message:sc.message};
 }
 
 export function swapOptions(p,item,session){
@@ -198,7 +218,7 @@ export function applyResults(p,state,session,results,date){
     if(!it.temp&&!e.gentle)e.pri.forEach(m=>{if(!['core','calves'].includes(m))muscles.add(m)});
     const w=did[did.length-1].weight,kg=e.load&&w!==''&&w!=null&&+w>0?+w:0,inc=e.inc||2;
     if(kg)s.weights[e.id]=kg;
-    if(it.temp)return;
+    if(it.temp||it.tired)return;
     // in your own list the exercise never changes, only reps and weight
     const list=it.custom?[e]:allowed(p,it.fam),pos=list.findIndex(x=>x.id===e.id),harder=list[pos+1],easier=list[pos-1];
     const [lo,hi]=e.range,unit=e.mode==='time'?'seconds':'reps',step=e.mode==='time'?5:1;
@@ -234,7 +254,7 @@ export function applyResults(p,state,session,results,date){
   const record={date,focus:session.focus,muscles:[...muscles],hard:counted>0&&hardCount*2>=counted};
   if(counted&&session.focus){
     s.fine=record.hard?0:(s.fine||0)+1;
-    if(s.fine>=6&&(s.bonus||0)<15&&targetMinutes(p,s)<60){s.bonus=(s.bonus||0)+5;s.fine=0;changes.push('Six workouts in a row went well, so your workouts can now be 5 minutes longer.')}
+    if(s.fine>=6&&(s.bonus||0)<15&&targetMinutes(p,s)<60){s.offer=true;s.fine=0;changes.push('Six workouts in a row went well. The Today screen will ask if you want 5 more minutes.')}
   }
   return{state:s,record,changes};
 }

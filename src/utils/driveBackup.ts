@@ -19,9 +19,27 @@ export interface DriveSession {
   file: {id: string; modifiedTime: string} | null;
 }
 
+let lastToken = '';
+export const onWifi = async (): Promise<boolean> => Boolean((await plugin().onWifi()).wifi);
+
+/** Forgets the Google permission so another account can be chosen next time. The backup stays in Drive. */
+export async function signOut() {
+  if (!lastToken) {
+    try {
+      lastToken = (await plugin().googleSignIn({silent: true})).accessToken;
+    } catch {
+      return; // nothing granted, so nothing to forget
+    }
+  }
+  await plugin().googleSignOut({token: lastToken});
+  lastToken = '';
+  localStorage.removeItem(SYNC_KEY);
+}
+
 /** Opens Google's account chooser if needed, then looks for an earlier backup. */
-export async function connect(): Promise<DriveSession> {
-  const {accessToken} = await plugin().googleSignIn();
+export async function connect(silent = false): Promise<DriveSession> {
+  const {accessToken} = await plugin().googleSignIn({silent});
+  lastToken = accessToken;
   const about = await (await api(accessToken, 'https://www.googleapis.com/drive/v3/about?fields=user(emailAddress)')).json();
   const list = await (await api(accessToken, `https://www.googleapis.com/drive/v3/files?spaces=appDataFolder&q=name%3D'${FILE}'&orderBy=modifiedTime%20desc&fields=files(id,modifiedTime)`)).json();
   return {token: accessToken, email: about.user?.emailAddress ?? '', file: list.files?.[0] ?? null};

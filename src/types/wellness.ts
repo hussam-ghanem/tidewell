@@ -164,6 +164,7 @@ export interface ReminderSettings {
   enabled: boolean;
   mode: 'smart-deficit' | 'fixed-interval';
   intervalMin: number;
+  soonerWhenHot?: boolean;
   respectSleepHours: boolean;
   cutoffAlertEnabled: boolean;
   soundEnabled: boolean;
