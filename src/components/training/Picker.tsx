@@ -60,15 +60,26 @@ interface ListProps {
 export const ExerciseList: React.FC<ListProps> = ({chosen, onToggle, taken = []}) => {
   const {training} = useTraining();
   const [muscle, setMuscle] = useState('all');
+  const [search, setSearch] = useState('');
   const [info, setInfo] = useState('');
   const [limit, setLimit] = useState(40); // a short list first, so the screen opens fast
   const counts = balanceOf([...taken, ...chosen]).counts;
-  const shown = (LIST as any[]).filter((e) => muscle === 'all' || groupOf(e) === muscle);
+  // every typed word must appear in the name, muscle group or equipment, in any order
+  const words = search.toLowerCase().replace(/-/g, ' ').split(/\s+/).filter(Boolean);
+  const shown = (LIST as any[]).filter((e) => {
+    if (muscle !== 'all' && groupOf(e) !== muscle) return false;
+    const text = `${e.name} ${groupOf(e)} ${e.need.join(' ') || 'no equipment bodyweight'}`.toLowerCase().replace(/-/g, ' ');
+    return words.every((w) => text.includes(w));
+  });
   return (
     <>
+      <input type="search" aria-label="Search exercises" placeholder="Search: squat, chest, dumbbell…" value={search}
+        onChange={(e) => { setSearch(e.target.value); setLimit(40); }}
+        className="w-full min-h-[46px] rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-4 text-base" />
       <div className="flex gap-2 overflow-x-auto pb-1">
         {['all', ...GROUPS.map(([g]) => g)].map((m) => <Chip key={m} on={muscle === m} onClick={() => { setMuscle(m); setLimit(40); }}>{m === 'all' ? 'All' : m}</Chip>)}
       </div>
+      {!shown.length && <p className="text-sm text-slate-500 dark:text-slate-400">No exercise matches. Try a shorter word{muscle !== 'all' ? ', or tap All' : ''}.</p>}
       <ul className="divide-y divide-slate-100 dark:divide-slate-800">
         {shown.slice(0, limit).map((e) => {
           const on = chosen.includes(e.id);

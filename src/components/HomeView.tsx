@@ -23,7 +23,6 @@ import {
   formatDuration,
   formatTimeAgo,
   formatTimeShort,
-  isWeekendOffDay,
   mlToDisplay,
   summarizeSleepByDay,
   toDateKey,
@@ -190,7 +189,7 @@ export const HomeView: React.FC<HomeViewProps> = ({onNavigate, onOpenSettings}) 
                 Stop drinking cutoff active ({formatTimeShort(cutoffStatus.cutoffTimeFormatted)})
               </h2>
               <p className="mt-0.5 text-xs sm:text-sm text-indigo-100 leading-snug">
-                Usual bedtime is around {formatTimeShort(cutoffStatus.effectiveBedTimeHHmm)}. Taper fluids now for deeper uninterrupted sleep.
+                Bedtime is {formatTimeShort(cutoffStatus.effectiveBedTimeHHmm)}. Taper fluids now for deeper uninterrupted sleep.
               </p>
             </div>
           </motion.div>
@@ -403,15 +402,9 @@ export const HomeView: React.FC<HomeViewProps> = ({onNavigate, onOpenSettings}) 
                   : `Started at ${formatTimeShort(snapshot.activeSleepStartISO)} · Tap to wake up`
                 : displaySleepDay
                   ? displaySleepDay.dateKey === todayKey
-                    ? isWeekendOffDay(displaySleepDay.dateKey, snapshot.profile)
-                      ? `${displaySleepDay.sessions.length > 1 ? `Today (${displaySleepDay.sessions.length} sleeps)` : 'Today'} · Weekend off-day (no penalty)`
-                      : `${displaySleepDay.sessions.length > 1 ? `Today (${displaySleepDay.sessions.length} sleeps)` : displaySleepDay.hasMainSleep ? 'Today' : 'Day sleep today'} · Wake ${formatTimeShort(displaySleepDay.mainSession.goalWakeTimeAtLog ?? snapshot.profile.wakeTime)}`
-                    : isWeekendOffDay(displaySleepDay.dateKey, snapshot.profile)
-                      ? `${displaySleepDay.dateKey} · Weekend rest`
-                      : `${displaySleepDay.dateKey} · Wake target ${formatTimeShort(displaySleepDay.mainSession.goalWakeTimeAtLog ?? snapshot.profile.wakeTime)}`
-                  : isWeekendOffDay(now, snapshot.profile)
-                    ? `Weekend off-day · Cutoff ${formatTimeShort(cutoffStatus.cutoffTimeFormatted)}`
-                    : `Target wake-up · Cutoff ${formatTimeShort(cutoffStatus.cutoffTimeFormatted)}`}
+                    ? `${displaySleepDay.sessions.length > 1 ? `Today (${displaySleepDay.sessions.length} sleeps)` : displaySleepDay.hasMainSleep ? 'Today' : 'Nap today'} · Wake ${formatTimeShort(snapshot.profile.wakeTime)}`
+                    : `${displaySleepDay.dateKey} · Wake ${formatTimeShort(snapshot.profile.wakeTime)}`
+                  : `Wake up ${formatTimeShort(snapshot.profile.wakeTime)} · Cutoff ${formatTimeShort(cutoffStatus.cutoffTimeFormatted)}`}
             </p>
           </div>
 
