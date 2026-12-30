@@ -197,7 +197,7 @@ export function buildSession(p,state,history,date,opts={}){
 
 export function swapOptions(p,item,session){
   const e=BYID[item.id],used=new Set(session.items.map(i=>i.id));
-  const fam=allowed(p,item.fam).filter(x=>x.id!==item.id);
+  const fam=allowed(p,item.fam).filter(x=>x.id!==item.id&&(item.fam!=='lib'||x.pri[0]===e.pri[0]));
   const gym=e.need.includes('gym');
   const near=EX.filter(x=>x.fam!==item.fam&&x.need.includes('gym')===gym&&x.pri[0]===e.pri[0]&&allowed(p,x.fam).includes(x));
   return[...fam,...near].filter(x=>!used.has(x.id));

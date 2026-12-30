@@ -875,6 +875,7 @@ export const WellnessProvider: React.FC<{children: React.ReactNode}> = ({childre
       cutoffEnabled: Boolean(r.cutoffAlertEnabled),
       intervalMin: effectiveIntervalMin,
       respectSleepHours: Boolean(r.respectSleepHours),
+      smartPace: r.mode === 'smart-deficit',
       soundEnabled: Boolean(r.soundEnabled),
       pausedUntilMs: r.pausedUntilISO ? new Date(r.pausedUntilISO).getTime() : 0,
       nextReminderDueMs: nextDueMs,
@@ -910,6 +911,7 @@ export const WellnessProvider: React.FC<{children: React.ReactNode}> = ({childre
     snapshot.reminders.enabled,
     snapshot.reminders.cutoffAlertEnabled,
     snapshot.reminders.respectSleepHours,
+    snapshot.reminders.mode,
     snapshot.reminders.soundEnabled,
     snapshot.reminders.pausedUntilISO,
     snapshot.reminders.lastReminderSentAt,
@@ -931,8 +933,8 @@ export const WellnessProvider: React.FC<{children: React.ReactNode}> = ({childre
   ]);
 
   const sleepEval = useMemo(
-    () => evaluateSleepHealth(snapshot.sleepSessions, snapshot.profile),
-    [snapshot.sleepSessions, snapshot.profile]
+    () => evaluateSleepHealth(snapshot.sleepSessions, snapshot.profile, new Date()),
+    [snapshot.sleepSessions, snapshot.profile, todayKey]
   );
 
   const streak = useMemo(

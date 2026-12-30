@@ -438,6 +438,27 @@ export function computeSleepInterval(
   };
 }
 
+/** Why a sleep log can't be right, or null if it is fine. */
+export function sleepLogProblem(
+  log: {bedTimeISO: string; wakeTimeISO: string},
+  sessions: SleepSession[],
+  now: Date = new Date(),
+  ignoreId?: string | null
+): string | null {
+  const bed = new Date(log.bedTimeISO).getTime();
+  const wake = new Date(log.wakeTimeISO).getTime();
+  if (wake > now.getTime() + 5 * 60_000) return "That wake-up time hasn't happened yet.";
+  if (wake - bed > 16 * 3_600_000) return 'That is more than 16 hours of sleep. Check the two times.';
+  const clash = sessions.some(
+    (s) =>
+      !s.deletedAt &&
+      s.id !== ignoreId &&
+      bed < new Date(s.wakeTimeISO).getTime() &&
+      wake > new Date(s.bedTimeISO).getTime()
+  );
+  return clash ? 'You already logged sleep for that time. Edit or delete that one in Sleep History.' : null;
+}
+
 /**
  * Detects when an active "I'm Going to Sleep" timer was likely forgotten in the morning
  * (e.g., still running >90m past workday wake-up goal, >=11h elapsed, or >=5h for a daytime nap)
@@ -659,9 +680,17 @@ function hhmmToMinutes(hhmm: string): number {
   return h * 60 + m;
 }
 
+/** True when the newest overnight log is older than yesterday, so it says nothing about "last night". */
+function daysSince(dateKey: string, now: Date): number {
+  return Math.round(
+    (new Date(`${toDateKey(now)}T12:00:00`).getTime() - new Date(`${dateKey}T12:00:00`).getTime()) / 86_400_000
+  );
+}
+
 function computeAdaptiveSleepGuidance(
   sessions: SleepSession[],
-  profile: UserProfile
+  profile: UserProfile,
+  now?: Date
 ): {
   daySummaries: SleepDaySummary[];
   mainDays: SleepDaySummary[];
@@ -750,8 +779,11 @@ function computeAdaptiveSleepGuidance(
         )
       : 0;
 
+  const stale = Boolean(now) && daysSince(latestMainDate, now!) > 1;
   let recoveryNudgeMin = 0;
-  if (avgSleepDebtMin >= 45 || (!latestIsWeekend && lastNightShortfallMin >= 75)) {
+  if (stale) {
+    // no recovery bedtime from old nights
+  } else if (avgSleepDebtMin >= 45 || (!latestIsWeekend && lastNightShortfallMin >= 75)) {
     const deficit = Math.max(avgSleepDebtMin, lastNightShortfallMin);
     recoveryNudgeMin = Math.min(30, Math.max(15, Math.round((deficit * 0.35) / 5) * 5));
   }
@@ -828,7 +860,7 @@ export function computeBedtimeCutoffStatus(
   now: Date = new Date(),
   isActivelySleeping = false
 ): BedtimeCutoffStatus {
-  const guidance = computeAdaptiveSleepGuidance(sessions, profile);
+  const guidance = computeAdaptiveSleepGuidance(sessions, profile, now);
   const effectiveBedTimeHHmm = guidance.recommendedBedTimeHHmm;
 
   const nowMs = now.getTime();
@@ -1144,9 +1176,10 @@ export function computeHydrationDayRhythm(
 
 export function evaluateSleepHealth(
   sessions: SleepSession[],
-  profile: UserProfile
+  profile: UserProfile,
+  now?: Date
 ): SleepEvaluation {
-  const guidance = computeAdaptiveSleepGuidance(sessions, profile);
+  const guidance = computeAdaptiveSleepGuidance(sessions, profile, now);
   const {
     daySummaries,
     recent7,
@@ -1221,6 +1254,31 @@ export function evaluateSleepHealth(
         'All day sleeps count toward your daily sleep total and help close sleep debt.',
         'Log at least 2 overnight sleeps so Tidewell can track bedtime & wake drift.',
       ],
+    };
+  }
+
+  const age = now ? daysSince(recent7[0].dateKey, now) : 0;
+  if (age > 1) {
+    return {
+      verdict: 'insufficient-data',
+      headline: `No night logged for ${age} days`,
+      summary: 'Log last night to get up-to-date advice. Your history is kept.',
+      lastNightShortfallMin: 0,
+      avgDurationMin,
+      avgSleepDebtMin: 0,
+      bedtimeSpreadMin: 0,
+      wakeSpreadMin: 0,
+      targetHitRatePct: 0,
+      regularityScore: 100,
+      latestWakeShiftMin: 0,
+      avgWakeShiftMin: 0,
+      wakeAlignmentStatus: 'on-target',
+      wakeGoalToleranceMin: getWakeGoalToleranceMin(profile),
+      recoveryNudgeMin: 0,
+      recommendedBedTimeHHmm,
+      morningLightRange,
+      windDownStartHHmm,
+      recommendations: [`Aim for bed around ${formatTimeShort(recommendedBedTimeHHmm)} tonight.`],
     };
   }
 

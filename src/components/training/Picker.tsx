@@ -61,15 +61,16 @@ export const ExerciseList: React.FC<ListProps> = ({chosen, onToggle, taken = []}
   const {training} = useTraining();
   const [muscle, setMuscle] = useState('all');
   const [info, setInfo] = useState('');
+  const [limit, setLimit] = useState(40); // a short list first, so the screen opens fast
   const counts = balanceOf([...taken, ...chosen]).counts;
   const shown = (LIST as any[]).filter((e) => muscle === 'all' || groupOf(e) === muscle);
   return (
     <>
       <div className="flex gap-2 overflow-x-auto pb-1">
-        {['all', ...GROUPS.map(([g]) => g)].map((m) => <Chip key={m} on={muscle === m} onClick={() => setMuscle(m)}>{m === 'all' ? 'All' : m}</Chip>)}
+        {['all', ...GROUPS.map(([g]) => g)].map((m) => <Chip key={m} on={muscle === m} onClick={() => { setMuscle(m); setLimit(40); }}>{m === 'all' ? 'All' : m}</Chip>)}
       </div>
       <ul className="divide-y divide-slate-100 dark:divide-slate-800">
-        {shown.map((e) => {
+        {shown.slice(0, limit).map((e) => {
           const on = chosen.includes(e.id);
           const already = taken.includes(e.id);
           const group = groupOf(e);
@@ -93,6 +94,9 @@ export const ExerciseList: React.FC<ListProps> = ({chosen, onToggle, taken = []}
           );
         })}
       </ul>
+      {shown.length > limit && (
+        <button type="button" className={`${secondary} w-full`} onClick={() => setLimit(limit + 40)}>Show more ({shown.length - limit} left)</button>
+      )}
       {info && <ExerciseInfo id={info} onClose={() => setInfo('')} />}
     </>
   );

@@ -343,6 +343,24 @@ public final class TidewellAlarmScheduler {
         return cal.getTimeInMillis();
     }
 
+    static void setSmartPace(Context context, boolean smart) {
+        prefs(context).edit().putBoolean("smart_pace", smart).apply();
+    }
+
+    /** "Smart pace": only remind when at least 100 ml behind a steady pace from wake-up to cutoff. */
+    static boolean skipForSmartPace(Context context, int intakeMl, int goalMl) {
+        SharedPreferences p = prefs(context);
+        if (!p.getBoolean("smart_pace", false)) return false;
+        int wake = p.getInt(KEY_WAKE_HH, 7) * 60 + p.getInt(KEY_WAKE_MM, 0);
+        int cutoff = p.getInt(KEY_CUTOFF_HH, 22) * 60 + p.getInt(KEY_CUTOFF_MM, 0);
+        if (cutoff <= wake) cutoff += 1440;
+        Calendar c = Calendar.getInstance();
+        int now = c.get(Calendar.HOUR_OF_DAY) * 60 + c.get(Calendar.MINUTE);
+        if (now < wake) now += 1440;
+        double part = Math.min(1.0, (now - wake) / (double) Math.max(60, cutoff - wake));
+        return goalMl * part - intakeMl < 100;
+    }
+
     public static boolean isQuietSleepOrCutoffWindow(Context context) {
         SharedPreferences p = prefs(context);
         if (!p.getBoolean(KEY_RESPECT_SLEEP, true)) return false;

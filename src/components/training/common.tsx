@@ -72,8 +72,12 @@ export const ExerciseInfo: React.FC<{id: string; onClose: () => void}> = ({id, o
       <p className={muted}>Works: {e.pri.join(', ')}{e.sec.length ? ` · helps: ${e.sec.join(', ')}` : ''}</p>
       <h3 className="font-bold">How to</h3>
       <ol className="list-decimal pl-5 text-sm space-y-1">{e.steps.map((s: string) => <li key={s}>{s}</li>)}</ol>
-      <h3 className="font-bold">Common mistakes</h3>
-      <ul className="list-disc pl-5 text-sm space-y-1">{e.wrong.map((s: string) => <li key={s}>{s}</li>)}</ul>
+      {e.wrong.length > 0 && (
+        <>
+          <h3 className="font-bold">Common mistakes</h3>
+          <ul className="list-disc pl-5 text-sm space-y-1">{e.wrong.map((s: string) => <li key={s}>{s}</li>)}</ul>
+        </>
+      )}
     </Sheet>
   );
 };

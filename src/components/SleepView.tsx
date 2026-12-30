@@ -27,6 +27,7 @@ import {
   getWeekendDays,
   isDaytimeNap,
   isWeekendOffDay,
+  sleepLogProblem,
   summarizeSleepByDay,
   toDateKey,
   WAKE_GOAL_TOLERANCE_MIN,
@@ -92,6 +93,8 @@ export const SleepView: React.FC<{
   const [quality, setQuality] = useState<SleepQuality>('rested');
   const [notes, setNotes] = useState<string>('');
 
+  const [logError, setLogError] = useState<string | null>(null);
+
   const sessions = useMemo(
     () =>
       snapshot.sleepSessions
@@ -155,6 +158,7 @@ export const SleepView: React.FC<{
   );
 
   const openManualModal = (existing?: SleepSession) => {
+    setLogError(null);
     if (existing) {
       setEditingId(existing.id);
       setWakeDate(existing.dateKey);
@@ -182,6 +186,8 @@ export const SleepView: React.FC<{
     const end = new Date(now);
     if (hourNow < 9 || hourNow > 21) {
       end.setHours(13, 0, 0, 0);
+      if (end > now) end.setDate(end.getDate() - 1); // never log a nap that hasn't happened
+      setWakeDate(toDateKey(end));
     }
     const start = new Date(end.getTime() - minutes * 60_000);
     setBedTimeStr(`${String(start.getHours()).padStart(2, '0')}:${String(start.getMinutes()).padStart(2, '0')}`);
@@ -192,6 +198,9 @@ export const SleepView: React.FC<{
   const handleSaveManual = (e: React.FormEvent) => {
     e.preventDefault();
     const interval = computeSleepInterval(bedTimeStr, wakeTimeStr, wakeDate || toDateKey());
+    const problem = sleepLogProblem(interval, sessions, now, editingId);
+    setLogError(problem);
+    if (problem) return;
     saveSleepSession({
       id: editingId ?? undefined,
       dateKey: interval.dateKey,
@@ -254,12 +263,24 @@ export const SleepView: React.FC<{
       );
       return;
     }
+    const problem = sleepLogProblem(
+      {bedTimeISO: finishWakePreview.bed.toISOString(), wakeTimeISO: finishWakePreview.wake.toISOString()},
+      sessions,
+      now
+    );
+    if (problem) {
+      setFinishTimerError(problem);
+      return;
+    }
     finishSleepTimer(finishQuality, undefined, finishWakePreview.wake.toISOString());
     setShowFinishTimerModal(false);
   };
 
   const handleForgotSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    const problem = sleepLogProblem(forgotPreview, sessions, now);
+    setLogError(problem);
+    if (problem) return;
     quickLogLastNightSleep(forgotBedTime, forgotWakeTime, forgotQuality, forgotWakeDate);
     setShowForgotModal(false);
   };
@@ -368,6 +389,7 @@ export const SleepView: React.FC<{
                 </button>
                 <button
                   onClick={() => {
+                    setLogError(null);
                     setForgotWakeDate(toDateKey());
                     setForgotBedTime(learnedSleep.learnedBedTimeHHmm);
                     setForgotWakeTime(snapshot.profile.wakeTime);
@@ -968,6 +990,8 @@ export const SleepView: React.FC<{
                 </span>
               </div>
 
+              {logError && <p role="alert" className="text-xs font-medium text-rose-600 dark:text-rose-400">{logError}</p>}
+
               <button
                 type="submit"
                 className="w-full rounded-xl bg-indigo-600 text-white py-3 text-sm font-semibold hover:bg-indigo-700 min-h-[48px]"
@@ -1311,6 +1335,8 @@ export const SleepView: React.FC<{
                   className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm text-slate-900 dark:text-white"
                 />
               </div>
+
+              {logError && <p role="alert" className="text-xs font-medium text-rose-600 dark:text-rose-400">{logError}</p>}
 
               <button
                 type="submit"

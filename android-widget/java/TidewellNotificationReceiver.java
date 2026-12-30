@@ -119,6 +119,11 @@ public class TidewellNotificationReceiver extends BroadcastReceiver {
             return;
         }
 
+        if (TidewellAlarmScheduler.skipForSmartPace(context, snap.intakeMl, snap.goalMl)) {
+            TidewellAlarmScheduler.setNextHydrationDueMs(context, nowMs + intervalMin * 60_000L);
+            return;
+        }
+
         String intakeStr = TidewellWidgetStore.formatVolume(snap.intakeMl, snap.unit, true);
         String goalStr = TidewellWidgetStore.formatVolume(snap.goalMl, snap.unit, true);
         boolean soundOn = p.getBoolean(TidewellAlarmScheduler.KEY_SOUND_ENABLED, true);

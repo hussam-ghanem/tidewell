@@ -88,6 +88,7 @@ export const TrainingView: React.FC<{log: React.ReactNode}> = ({log}) => {
 
   const start = (s: Session) => {
     const phase: Draft['phase'] = s.warm.length ? 'warm' : 'work';
+    setAnyway(false); // discarding or finishing goes back to the normal day view
     patch({draft: {date, session: s, i: 0, s: 0, w: 0, phase, results: s.items.map(() => ({sets: []})), startedAt: Date.now()}});
     setPlaying(true);
   };
@@ -185,6 +186,7 @@ export const TrainingView: React.FC<{log: React.ReactNode}> = ({log}) => {
                   <button type="button" className="mt-4 w-full min-h-[52px] rounded-2xl bg-white text-emerald-700 font-bold inline-flex items-center justify-center gap-2 active:scale-[0.98] transition" onClick={() => start(session)}>
                     <Play className="w-5 h-5" /> Start workout
                   </button>
+                  {anyway && <button type="button" className="mt-2 w-full min-h-[44px] rounded-2xl border border-white/50 text-sm font-bold" onClick={() => setAnyway(false)}>Cancel</button>}
                 </motion.div>
                 {session.message && <p className={muted}>{session.message}</p>}
                 {(session.minutes ?? 0) > (minutes ?? chosenMin) + 5 && (

@@ -1209,7 +1209,7 @@ export const SettingsModal: React.FC<{
                       className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2.5 text-xs text-slate-900 dark:text-white"
                     >
                       <option value="smart-deficit">
-                        Smart pace
+                        Smart pace (only when behind)
                       </option>
                       <option value="fixed-interval">
                         Every X minutes

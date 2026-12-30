@@ -29,6 +29,7 @@ export interface NativeReminderSchedulePayload {
   cutoffEnabled: boolean;
   intervalMin: number;
   respectSleepHours: boolean;
+  smartPace?: boolean;
   soundEnabled: boolean;
   pausedUntilMs: number;
   nextReminderDueMs: number;

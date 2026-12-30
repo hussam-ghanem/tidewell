@@ -116,6 +116,7 @@ public class TidewellWidgetPlugin extends Plugin {
         boolean cutoffEnabled = Boolean.TRUE.equals(call.getBoolean("cutoffEnabled", true));
         int intervalMin = call.getInt("intervalMin", 60);
         boolean respectSleepHours = Boolean.TRUE.equals(call.getBoolean("respectSleepHours", true));
+        TidewellAlarmScheduler.setSmartPace(getContext(), Boolean.TRUE.equals(call.getBoolean("smartPace", false)));
         boolean soundEnabled = Boolean.TRUE.equals(call.getBoolean("soundEnabled", true));
 
         Double pausedDouble = call.getDouble("pausedUntilMs", 0.0);

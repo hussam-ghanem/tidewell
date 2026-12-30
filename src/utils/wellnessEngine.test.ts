@@ -14,6 +14,7 @@ import {
   isWeekendOffDay,
   learnSleepSchedule,
   summarizeSleepByDay,
+  sleepLogProblem,
 } from './wellnessEngine';
 import {HydrationLog, SleepSession, UserProfile} from '../types/wellness';
 import {createTrailingDebouncer} from './debouncer';
@@ -1034,3 +1035,18 @@ test('default ±30m wake goal tolerance counts ±30m as on target and honors cus
   assert.equal(widenedEval.wakeGoalHitRatePct, 100);
 });
 
+
+test('old nights do not move tonight, and impossible sleep logs are refused', () => {
+  const p = {weight: 74, weightUnit: 'kg', sex: 'male', wakeTime: '07:00', preSleepCutoffMin: 60, sleepGoalHours: 7.5, weekendDays: [5, 6]} as unknown as UserProfile;
+  const night = (key: string, bed: string, wake: string) => ({id: key + bed, quality: 'rested', updatedAt: '', ...computeSleepInterval(bed, wake, key)}) as SleepSession;
+  const short = [night('2026-12-08', '02:00', '07:00'), night('2026-12-09', '02:00', '07:00')];
+  const late = evaluateSleepHealth(short, p, new Date(2026, 11, 30, 10));
+  assert.equal(late.recoveryNudgeMin, 0);
+  assert.match(late.headline, /No night logged for 21 days/);
+  assert.ok((evaluateSleepHealth(short, p, new Date(2026, 11, 9, 10)).recoveryNudgeMin ?? 0) > 0);
+  const now = new Date(2026, 11, 30, 10);
+  assert.match(sleepLogProblem(night('2026-12-30', '07:00', '07:00'), [], now)!, /16 hours/);
+  assert.match(sleepLogProblem(night('2026-12-30', '23:00', '14:00'), [], now)!, /happened/);
+  assert.match(sleepLogProblem(night('2026-12-30', '23:30', '07:00'), [night('2026-12-30', '23:00', '07:00')], now)!, /already/);
+  assert.equal(sleepLogProblem(night('2026-12-30', '08:00', '09:00'), [night('2026-12-30', '23:00', '07:00')], now), null);
+});
